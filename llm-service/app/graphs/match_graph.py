@@ -1061,6 +1061,92 @@ class MatchRunner:
             },
         )
 
+    async def retrieve_candidates(
+        self,
+        *,
+        raw_text: str,
+        user_id: int,
+        language: str | None = None,
+        license: str | None = None,
+        min_stars: int | None = None,
+        platform: str | None = None,
+        limit: int = 6,
+    ) -> tuple[list[dict[str, Any]], Requirement]:
+        """供 chat 的 retrieve_repos 工具复用的固定召回流水线（不落 idea、不走 SSE）。"""
+        text = raw_text.strip()
+        must: list[Condition] = []
+        if language:
+            must.append(Condition(key="language", value=language))
+        if license:
+            must.append(Condition(key="license", value=license))
+        if min_stars is not None:
+            must.append(Condition(key="min_stars", value=min_stars))
+        if platform:
+            must.append(Condition(key="platform", value=platform))
+
+        effective_limit = max(1, min(limit, 10))
+        synthetic_req = MatchRequest(raw_text=text, limit=effective_limit)
+        if not must and self._cache is not None:
+            cache_key = self._cache_key(synthetic_req, user_id, effective_limit)
+            cached = await self._cache.get_json(cache_key)
+            if cached and isinstance(cached.get("candidates"), list):
+                req_obj = Requirement.model_validate(cached.get("requirement") or {})
+                return cached["candidates"][:effective_limit], req_obj
+
+        if self._llm is not None and text:
+            requirement = await parse_requirement(self._llm, text, usage=self._usage)
+        else:
+            requirement = Requirement(goal=text[:200])
+
+        if must:
+            merged_must = _dedupe_conditions([*requirement.must, *must])
+            requirement = requirement.model_copy(update={"must": merged_must})
+
+        requirement = await self._ensure_english_query(requirement, text)
+        requirement = await self._ensure_sub_questions(requirement)
+
+        filters = collect_hard_filters(requirement)
+        recall = await self._recall(requirement, text, filters)
+        candidates = recall.candidates
+        if recall.vector_failed and not candidates:
+            raise MatchError("向量检索不可用，且关键词检索无结果", code="backend_unavailable")
+
+        excluded = [word.lower() for word in requirement.exclude if word.strip()]
+        if excluded:
+            candidates = {
+                name: item
+                for name, item in candidates.items()
+                if not any(
+                    word in _repo_text(item[0], item[2]) or word in name.lower()
+                    for word in excluded
+                )
+            }
+
+        preliminary = sorted(candidates.values(), key=lambda item: item[1], reverse=True)
+        scored: list[tuple[float, Candidate]] = []
+        for repo, semantic, hits in preliminary:
+            candidate = fit_candidate(
+                repo=repo,
+                semantic=semantic,
+                requirement=requirement,
+                evidence_hits=hits,
+            )
+            scored.append((_clamp(semantic), candidate))
+        scored.sort(key=lambda item: (item[0], item[1].breakdown.semantic), reverse=True)
+        final = [candidate for _, candidate in scored[:effective_limit]]
+        payloads = [candidate.model_dump(by_alias=True) for candidate in final]
+        if not must and self._cache and payloads:
+            await self._cache.set_json(
+                self._cache_key(synthetic_req, user_id, effective_limit),
+                {
+                    "requirement": requirement.model_dump(),
+                    "ideaId": None,
+                    "candidates": payloads,
+                },
+                self._settings.match_cache_ttl_seconds,
+            )
+        return payloads, requirement
+
     async def _resolve_requirement(self, request: MatchRequest, user_id: int) -> Requirement:
         idea: dict[str, Any] | None = None
         if request.idea_id is not None:

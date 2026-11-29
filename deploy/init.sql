@@ -116,8 +116,10 @@ CREATE TABLE IF NOT EXISTS messages (
     refs            JSON,
     tokens_in       INT,
     tokens_out      INT,
+    dedup_key       VARCHAR(96) NULL COMMENT '落库去重键（turnId:index）',
     created_at      DATETIME,
-    INDEX idx_conv (conversation_id, id)
+    INDEX idx_conv (conversation_id, id),
+    UNIQUE KEY uk_conv_dedup (conversation_id, dedup_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 用户想法（M4）：AI 只抽取用户明说的条件
@@ -300,8 +302,12 @@ BEGIN
     END IF;
 END$$
 DELIMITER ;
+CALL gs_add_column('messages', 'dedup_key',
+    'ALTER TABLE messages ADD COLUMN dedup_key VARCHAR(96) NULL COMMENT ''落库去重键（turnId:index）''');
 CALL gs_add_index('repositories', 'idx_heat_score',
     'ALTER TABLE repositories ADD INDEX idx_heat_score(heat_score)');
+CALL gs_add_index('messages', 'uk_conv_dedup',
+    'ALTER TABLE messages ADD UNIQUE KEY uk_conv_dedup(conversation_id, dedup_key)');
 
 DROP PROCEDURE IF EXISTS gs_add_column;
 DROP PROCEDURE IF EXISTS gs_add_index;

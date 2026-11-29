@@ -3,6 +3,8 @@ package com.githubstars.controller;
 import com.githubstars.dto.AiMetricRequest;
 import com.githubstars.dto.ComparisonSaveRequest;
 import com.githubstars.dto.ConversationCreateRequest;
+import com.githubstars.dto.GithubSearchItem;
+import com.githubstars.dto.GithubSearchRequest;
 import com.githubstars.dto.IdeaCreateRequest;
 import com.githubstars.dto.IdeaResponse;
 import com.githubstars.dto.IdeaUpdateRequest;
@@ -151,6 +153,15 @@ public class InternalController {
             @RequestParam(defaultValue = "stars") String sort,
             @RequestParam(defaultValue = "10") int limit) {
         return repoService.searchForAi(q, language, category, license, platform, minStars, sort, limit);
+    }
+
+    /**
+     * AI 工具联网补充检索：由 backend 统一持有 GitHub Token 与限流。
+     */
+    @PostMapping("/repos/search-github")
+    public List<GithubSearchItem> searchGithub(@RequestBody GithubSearchRequest request) {
+        int limit = request.limit() == null ? 6 : request.limit();
+        return repoService.searchGithub(request.query(), limit);
     }
 
     /**

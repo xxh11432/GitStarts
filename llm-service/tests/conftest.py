@@ -7,8 +7,9 @@ from app.main import create_app
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    # Point health probes at a closed port so tests never depend on a live Qdrant.
+    # Point health probes at a closed port so tests never depend on a live Qdrant/Redis.
     monkeypatch.setenv("QDRANT_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("CHAT_CHECKPOINT_ENABLED", "false")
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("LOG_LEVEL", "WARNING")
     get_settings.cache_clear()

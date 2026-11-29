@@ -268,6 +268,17 @@ class BackendClient:
             },
         )
 
+    async def search_github(
+        self, *, query: str, limit: int = 6
+    ) -> list[dict[str, Any]]:
+        """联网补充检索：经 backend 统一使用 GitHub Token 与限流。"""
+        body = await self._request(
+            "POST",
+            "/internal/repos/search-github",
+            json_body={"query": query, "limit": limit},
+        )
+        return body if isinstance(body, list) else []
+
     async def get_repos_batch(self, full_names: list[str]) -> list[dict[str, Any]]:
         return await self._request(
             "POST",
@@ -438,6 +449,7 @@ class BackendClient:
         refs: list[dict[str, Any]] | None = None,
         tokens_in: int | None = None,
         tokens_out: int | None = None,
+        dedup_key: str | None = None,
     ) -> int:
         body = await self._request(
             "POST",
@@ -451,6 +463,7 @@ class BackendClient:
                 "refs": refs or [],
                 "tokensIn": tokens_in,
                 "tokensOut": tokens_out,
+                "dedupKey": dedup_key,
             },
         )
         return int(body["id"])

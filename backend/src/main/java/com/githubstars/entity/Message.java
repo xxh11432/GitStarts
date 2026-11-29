@@ -20,6 +20,7 @@ public class Message {
     private String refs;
     private Integer tokensIn;
     private Integer tokensOut;
+    private String dedupKey;
     private LocalDateTime createdAt;
 
     public Long getId() {
@@ -84,6 +85,14 @@ public class Message {
 
     public void setTokensOut(Integer tokensOut) {
         this.tokensOut = tokensOut;
+    }
+
+    public String getDedupKey() {
+        return dedupKey;
+    }
+
+    public void setDedupKey(String dedupKey) {
+        this.dedupKey = dedupKey;
     }
 
     public LocalDateTime getCreatedAt() {

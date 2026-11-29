@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 import structlog
@@ -15,10 +16,16 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from app.clients.backend import BackendClient, BackendError, QuotaExceededError
 from app.clients.llm import LlmNotConfiguredError, build_chat_model
+from app.clients.redis import CacheClient
+from app.clients.rerank import RerankClient
+from app.clients.vector import VectorStore
 from app.core.config import Settings, get_settings
 from app.graphs.chat_graph import SYSTEM_PROMPT, TIMEOUT_TEXT, ChatRunner
+from app.graphs.memory import create_checkpointer, thread_id_for
+from app.graphs.react_executor import ReactChatExecutor
 from app.graphs.state import ChatState
 from app.schemas.chat import ChatRequest
+from app.services.embedding import get_embedding_service
 from app.services.metrics import report_request_metric
 from app.services.persistence import (
     conversation_title,
@@ -31,7 +38,7 @@ from app.services.quota import (
     settle_on_cancel,
     ticket_from,
 )
-from app.tools.repo_tools import TOOL_SCHEMAS, RepoToolExecutor
+from app.tools.repo_tools import TOOL_SCHEMAS, RepoToolExecutor, build_langchain_tools
 
 logger = structlog.get_logger("chat")
 router = APIRouter()
@@ -95,12 +102,12 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
                 content={"code": "backend_unavailable", "message": "服务暂时不可用，请稍后重试"},
             )
 
-    client_key = body.turn_id or request_id or uuid.uuid4().hex
+    turn_id = body.turn_id or request_id or uuid.uuid4().hex
     fingerprint = hashlib.sha256(user_text.encode("utf-8")).hexdigest()[:32]
     try:
         quota = await backend.reserve_chat_quota(
             user_id,
-            client_key=client_key,
+            client_key=turn_id,
             fingerprint=fingerprint,
             request_id=request_id,
         )
@@ -123,8 +130,6 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
         )
 
     ticket = ticket_from(quota, user_id=user_id, kind="chat")
-    history = _build_messages(body, settings.chat_history_limit)
-    state = ChatState(messages=history, tool_budget=settings.chat_tool_round_limit)
 
     conversation_id = body.conversation_id
     if conversation_id is None:
@@ -132,18 +137,67 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             backend,
             user_id=user_id,
             idea_id=body.idea_id,
-            title=conversation_title(_last_user_text(body)),
+            title=conversation_title(user_text),
             attempts=settings.chat_persist_retries + 1,
         )
 
-    runner = ChatRunner(
-        llm=llm,
-        tools=RepoToolExecutor(backend),
-        state=state,
-        retries=settings.llm_max_retries,
+    use_react = settings.chat_graph_engine == "react"
+    vector: VectorStore | None = None
+    cache: CacheClient | None = None
+    checkpointer = None
+    if use_react:
+        need_vector = settings.chat_retrieve_enabled or settings.chat_doc_tool_enabled
+        vector = VectorStore(settings) if need_vector else None
+        cache = CacheClient(settings) if settings.chat_retrieve_enabled else None
+        checkpointer = create_checkpointer(settings)
+        embedding = get_embedding_service(settings) if vector is not None else None
+        reranker = RerankClient(settings) if settings.chat_retrieve_enabled else None
+    else:
+        embedding = None
+        reranker = None
+
+    tool_executor = RepoToolExecutor(
+        backend,
+        settings=settings,
+        vector=vector,
+        embedding=embedding,
+        reranker=reranker,
+        cache=cache,
+        llm=llm if use_react else None,
+        user_id=user_id,
     )
 
-    if body.persist_user:
+    if use_react:
+        lc_tools = build_langchain_tools(tool_executor, settings)
+        react_executor = ReactChatExecutor(
+            raw_llm=llm,
+            tools=lc_tools,
+            settings=settings,
+            checkpointer=checkpointer,
+            retries=settings.llm_max_retries,
+        )
+        legacy_runner: ChatRunner | None = None
+        legacy_state: ChatState | None = None
+    else:
+        react_executor = None
+        legacy_state = ChatState(
+            messages=_build_legacy_messages(body, settings.chat_history_limit),
+            tool_budget=settings.chat_tool_round_limit,
+        )
+        legacy_runner = ChatRunner(
+            llm=llm,
+            tools=tool_executor,
+            state=legacy_state,
+            retries=settings.llm_max_retries,
+        )
+
+    thread_id = thread_id_for(conversation_id, user_id=user_id, turn_id=turn_id)
+    user_dedup = f"{turn_id}:user"
+    assistant_dedup = f"{turn_id}:assistant"
+
+    async def _persist_user() -> None:
+        if not body.persist_user:
+            return
         await persist_message(
             backend,
             conversation_id=conversation_id,
@@ -151,24 +205,54 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             role="user",
             content=user_text,
             attempts=settings.chat_persist_retries + 1,
+            dedup_key=user_dedup,
         )
 
     async def event_source() -> AsyncIterator[str]:
         started = time.perf_counter()
-        yield _sse(
-            "meta",
-            {
-                "conversationId": conversation_id,
-                "requestId": request_id,
-                "quota": quota,
-            },
-        )
+        first_token_ms: int | None = None
+        resumed = False
+        replay = False
+        resume_state: dict[str, Any] | None = None
+
+        if react_executor is not None:
+            resumed, replay, resume_state = await react_executor.prepare_resume(
+                thread_id=thread_id, turn_id=turn_id
+            )
+
+        meta_payload: dict[str, Any] = {
+            "conversationId": conversation_id,
+            "requestId": request_id,
+            "quota": quota,
+        }
+        if resumed:
+            meta_payload["resumed"] = True
+            if replay:
+                meta_payload["replay"] = True
+        yield _sse("meta", meta_payload)
+
+        # 用户消息落库与首轮 LLM 调用并发，降低首包延迟
+        user_persist_task = asyncio.create_task(_persist_user())
 
         failed = False
         status = "ok"
         try:
             async with asyncio.timeout(settings.request_timeout_seconds):
-                async for event in runner.run():
+                if react_executor is not None:
+                    history = _build_react_messages(body)
+                    stream = react_executor.run(
+                        history=history,
+                        thread_id=thread_id,
+                        turn_id=turn_id,
+                        resume_state=resume_state,
+                    )
+                else:
+                    assert legacy_runner is not None
+                    stream = legacy_runner.run()
+
+                async for event in stream:
+                    if event.name == "delta" and first_token_ms is None:
+                        first_token_ms = int((time.perf_counter() - started) * 1000)
                     yield _sse(event.name, event.data)
         except TimeoutError:
             failed = True
@@ -177,14 +261,26 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             yield _sse("error", {"code": "timeout", "message": TIMEOUT_TEXT})
         except asyncio.CancelledError:
             logger.info("chat_cancelled", conversation_id=conversation_id)
+            if react_executor is not None:
+                answer_now = react_executor.answer
+                t_in = react_executor.tokens_in
+                t_out = react_executor.tokens_out
+            else:
+                assert legacy_runner is not None and legacy_state is not None
+                answer_now = legacy_runner.answer
+                t_in = legacy_state.tokens_in
+                t_out = legacy_state.tokens_out
             await settle_on_cancel(
                 backend,
                 ticket,
-                commit=bool(runner.answer.strip()),
-                tokens_in=state.tokens_in,
-                tokens_out=state.tokens_out,
+                commit=bool(answer_now.strip()),
+                tokens_in=t_in,
+                tokens_out=t_out,
                 reason="cancelled",
             )
+            with suppress(Exception):
+                await asyncio.shield(user_persist_task)
+            await _close_resources(vector, cache, checkpointer)
             raise
         except Exception as exc:
             failed = True
@@ -192,50 +288,91 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             logger.exception("chat_failed", error=type(exc).__name__)
             yield _sse("error", {"code": "chat_failed", "message": _CHAT_FAILED})
 
-        took_ms = int((time.perf_counter() - started) * 1000)
-        await report_request_metric(
-            backend,
-            kind="chat",
-            status=status,
-            latency_ms=took_ms,
-            tokens_in=state.tokens_in,
-            tokens_out=state.tokens_out,
-        )
-        # 有产出（含部分回答）即 commit；完全没产出才归还，避免超时/失败白扣
-        if runner.answer.strip():
-            await commit_ticket(
-                backend,
-                ticket,
-                tokens_in=state.tokens_in,
-                tokens_out=state.tokens_out,
-                request_id=request_id,
-            )
-        else:
-            await release_ticket(backend, ticket, reason=status)
-        if not failed:
-            yield _sse(
-                "done",
-                {
-                    "conversationId": conversation_id,
-                    "tookMs": took_ms,
-                    "tokensIn": state.tokens_in,
-                    "tokensOut": state.tokens_out,
-                    "refs": len(state.refs),
-                },
+        try:
+            with suppress(Exception):
+                await user_persist_task
+
+            took_ms = int((time.perf_counter() - started) * 1000)
+            if react_executor is not None:
+                answer = react_executor.answer
+                tokens_in = react_executor.tokens_in
+                tokens_out = react_executor.tokens_out
+                refs = react_executor.refs
+                tool_trace = react_executor.tool_trace
+                rounds = react_executor.rounds
+                rewritten = react_executor.rewritten
+            else:
+                assert legacy_runner is not None and legacy_state is not None
+                answer = legacy_runner.answer
+                tokens_in = legacy_state.tokens_in
+                tokens_out = legacy_state.tokens_out
+                refs = legacy_state.refs
+                tool_trace = legacy_state.tool_trace
+                rounds = len(tool_trace)
+                rewritten = False
+
+            logger.info(
+                "chat_turn_stats",
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                rounds=rounds,
+                tool_calls=len(tool_trace),
+                tool_failures=sum(1 for t in tool_trace if not t.get("ok")),
+                resumed=resumed,
+                rewritten=rewritten,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                first_token_ms=first_token_ms,
+                took_ms=took_ms,
             )
 
-        await persist_message(
-            backend,
-            conversation_id=conversation_id,
-            user_id=user_id,
-            role="assistant",
-            content=runner.answer,
-            attempts=settings.chat_persist_retries + 1,
-            tool_trace=state.tool_trace,
-            refs=state.refs,
-            tokens_in=state.tokens_in or None,
-            tokens_out=state.tokens_out or None,
-        )
+            await report_request_metric(
+                backend,
+                kind="chat",
+                status=status,
+                latency_ms=took_ms,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+            )
+            # 有产出（含部分回答）即 commit；完全没产出才归还，避免超时/失败白扣
+            if answer.strip():
+                await commit_ticket(
+                    backend,
+                    ticket,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    request_id=request_id,
+                )
+            else:
+                await release_ticket(backend, ticket, reason=status)
+
+            if not failed:
+                yield _sse(
+                    "done",
+                    {
+                        "conversationId": conversation_id,
+                        "tookMs": took_ms,
+                        "tokensIn": tokens_in,
+                        "tokensOut": tokens_out,
+                        "refs": len(refs),
+                    },
+                )
+
+            await persist_message(
+                backend,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                role="assistant",
+                content=answer,
+                attempts=settings.chat_persist_retries + 1,
+                tool_trace=tool_trace,
+                refs=refs,
+                tokens_in=tokens_in or None,
+                tokens_out=tokens_out or None,
+                dedup_key=assistant_dedup,
+            )
+        finally:
+            await _close_resources(vector, cache, checkpointer)
 
     return StreamingResponse(
         event_source(),
@@ -248,6 +385,22 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
     )
 
 
+async def _close_resources(
+    vector: VectorStore | None,
+    cache: CacheClient | None,
+    checkpointer: Any,
+) -> None:
+    if vector is not None:
+        with suppress(Exception):
+            await vector.close()
+    if cache is not None:
+        with suppress(Exception):
+            await cache.close()
+    if checkpointer is not None:
+        with suppress(Exception):
+            await checkpointer.close()
+
+
 def _user_id(request: Request) -> int | None:
     raw = request.headers.get("x-user-id")
     if not raw:
@@ -258,10 +411,20 @@ def _user_id(request: Request) -> int | None:
         return None
 
 
-def _build_messages(body: ChatRequest, history_limit: int) -> list[BaseMessage]:
+def _build_legacy_messages(body: ChatRequest, history_limit: int) -> list[BaseMessage]:
     trimmed = body.messages[-history_limit:]
     messages: list[BaseMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
     for message in trimmed:
+        if message.role == "assistant":
+            messages.append(AIMessage(content=message.content))
+        else:
+            messages.append(HumanMessage(content=message.content))
+    return messages
+
+
+def _build_react_messages(body: ChatRequest) -> list[BaseMessage]:
+    messages: list[BaseMessage] = []
+    for message in body.messages:
         if message.role == "assistant":
             messages.append(AIMessage(content=message.content))
         else:

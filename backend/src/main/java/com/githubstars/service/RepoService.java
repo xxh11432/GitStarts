@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.githubstars.collector.GithubClient;
+import com.githubstars.dto.GithubSearchItem;
 import com.githubstars.dto.PageResult;
 import com.githubstars.dto.ReadmeSummary;
 import com.githubstars.dto.RepoResponse;
@@ -20,6 +22,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -158,6 +161,74 @@ public class RepoService {
                 .map(assembler::toResponse)
                 .collect(Collectors.toList());
         return new PageResult<>(items, result.getTotal(), page, size);
+    }
+
+    /**
+     * AI 联网兜底检索：由 backend 统一持有 GitHub Token 与限流，失败时返回空列表不阻断对话。
+     */
+    public List<GithubSearchItem> searchGithub(String query, int limit) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        int effectiveLimit = Math.min(Math.max(limit, 1), 10);
+        try {
+            JsonNode root = githubClient.searchRepositories(query.trim(), "stars", "desc", 1, effectiveLimit);
+            JsonNode itemsNode = root.path("items");
+            if (!itemsNode.isArray()) {
+                return List.of();
+            }
+            List<GithubSearchItem> items = new ArrayList<>();
+            for (JsonNode item : itemsNode) {
+                String fullName = item.path("full_name").asText("");
+                if (fullName.isBlank()) {
+                    continue;
+                }
+                String owner = item.path("owner").path("login").asText("");
+                String name = item.path("name").asText("");
+                String license = item.path("license").path("spdx_id").asText("");
+                if (license.isBlank() || "NOASSERTION".equalsIgnoreCase(license)) {
+                    license = null;
+                }
+                List<String> topics = new ArrayList<>();
+                JsonNode topicsNode = item.path("topics");
+                if (topicsNode.isArray()) {
+                    for (JsonNode topic : topicsNode) {
+                        String val = topic.asText("");
+                        if (!val.isBlank()) {
+                            topics.add(val);
+                        }
+                    }
+                }
+                String readmeSnippet = null;
+                if (!owner.isBlank() && !name.isBlank()) {
+                    try {
+                        String rawReadme = githubClient.getReadme(owner, name);
+                        if (rawReadme != null && !rawReadme.isBlank()) {
+                            readmeSnippet = rawReadme.length() <= 800
+                                    ? rawReadme : rawReadme.substring(0, 800);
+                        }
+                    } catch (Exception e) {
+                        log.debug("联网兜底读取 README 失败：{}，{}", fullName, e.getMessage());
+                    }
+                }
+                items.add(new GithubSearchItem(
+                        fullName,
+                        item.path("description").isNull() ? null : item.path("description").asText(null),
+                        item.path("language").isNull() ? null : item.path("language").asText(null),
+                        license,
+                        item.path("stargazers_count").asInt(0),
+                        item.path("pushed_at").isNull() ? null : item.path("pushed_at").asText(null),
+                        topics,
+                        readmeSnippet));
+                if (items.size() >= effectiveLimit) {
+                    break;
+                }
+            }
+            return items;
+        } catch (Exception e) {
+            log.warn("GitHub 联网兜底搜索失败：query={}，{}", query, e.getMessage());
+            return List.of();
+        }
     }
 
     /**

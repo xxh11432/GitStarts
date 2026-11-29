@@ -303,6 +303,12 @@ uv run python -m worker
 | `COMPARE_CACHE_TTL_SECONDS` | 对比结果缓存秒数（默认 7 天，命中不计费） |
 | `COMPARE_CHECKPOINT_TTL_SECONDS` | 断流续跑 checkpoint 秒数（默认 3600） |
 | `COMPARE_TIMEOUT_SECONDS` | 单次对比总超时（默认 240 秒） |
+| `CHAT_GRAPH_ENGINE` / `CHAT_RECURSION_LIMIT` | 对话编排引擎（`react` / `legacy`，默认 `react`）/ ReAct 步数上限（默认 18） |
+| `CHAT_HISTORY_CHAR_BUDGET` / `CHAT_QUERY_REWRITE_ENABLED` | 对话历史字符预算（默认 12000）/ 条件指代改写开关（默认 true） |
+| `CHAT_TOOL_TIMEOUT_SECONDS` / `CHAT_RETRIEVE_TIMEOUT_SECONDS` | 元数据与文档工具超时（默认 5 秒）/ 语义召回工具超时（默认 12 秒） |
+| `CHAT_RETRIEVE_ENABLED` / `CHAT_RETRIEVE_LIMIT` / `CHAT_DOC_TOOL_ENABLED` | 语义召回工具开关与默认条数（默认 true / 6）/ README 文档证据工具开关（默认 true） |
+| `CHAT_WEB_FALLBACK_*` | 语义召回本地不足时的 GitHub 联网补充开关、阈值（`<6` 或 `<3` 条 ≥0.35）、最多 3 条、4 秒超时与 0.05 分数惩罚 |
+| `CHAT_CHECKPOINT_ENABLED` / `CHAT_CHECKPOINT_TTL_SECONDS` / `CHAT_CHECKPOINT_MAX_VERSIONS` | 对话断点恢复开关（默认 true）/ TTL（默认 86400 秒）/ 单会话版本上限（默认 20） |
 | `INDEX_MANIFESTS_ENABLED` | worker 是否抓取关键 manifest（package.json / pom.xml 等）并入索引（默认 true） |
 | `README_TRANSLATE_ENABLED` | 非英文 README 入库前是否翻译为英文（默认 true） |
 | `README_TRANSLATE_WINDOW_CHARS` / `README_TRANSLATE_MAX_TOKENS` | 单次翻译窗口字符数 / 输出 token 上限（默认 6000 / 6144） |
@@ -391,7 +397,7 @@ GitStarts/
 | GET | `/api/ops/metrics?days=7` | 成本看板：日请求数、token、P95 延迟与预算告警（仅 `OPS_GITHUB_LOGINS`，未配置时 403） |
 | GET | `/api/health` | 健康检查：MySQL / Redis 任一不可用返回 503（供容器健康检查） |
 | GET | `/ai/health` | AI 网关健康检查（含 Qdrant 连通性，始终 200） |
-| POST | `/ai/chat/stream` | AI 对话 SSE（需登录，`X-User-Id` 由 Nginx 透传）：`meta` / `status` / `tool` / `repos` / `delta` / `done` / `error` |
+| POST | `/ai/chat/stream` | AI 对话 SSE（需登录，`X-User-Id` 由 Nginx 透传）：`meta` / `status` / `tool` / `repos` / `delta` / `done` / `error`；工具含语义召回 `retrieve_repos`、README 证据 `search_repo_docs` 与元数据检索 `search_repos` / `get_repo` / `get_rank`，断点恢复时 `meta` 可带 `resumed` / `replay` |
 | POST | `/ai/match` | 语义匹配 SSE（需登录）：请求 `{ideaId?, rawText?, structured?, limit?}`，事件 `parsed` / `status` / `candidate` / `done` / `error` |
 | POST | `/ai/compare` | 深度对比 SSE（需登录）：请求 `{ideaId?, rawText?, structured?, repoKeys[2–4], force?}`，事件 `plan` / `cell` / `verdict` / `done` / `error` |
 
@@ -399,7 +405,7 @@ GitStarts/
 
 `/ai/compare` 的 `cell` 包含：`dimensionKey` / `repoKey` / `value` / `confidence` 与 `evidence[]`（section、snippet、sourceUrl、chunkType）。没有证据的单元格固定为「信息不足」；`done` 返回落库的 `comparisonId`（未落库为 null），`cached=true` 表示命中缓存且未扣配额。
 
-服务间接口（`X-Internal-Token`，Nginx 对外 404）：`POST /api/internal/quota/reserve`、`GET /api/internal/repos/search`、`GET /api/internal/repos/rank`、`GET /api/internal/repos/{fullName}`、`POST /api/internal/repos/batch`、`GET /api/internal/index/repos`、`POST /api/internal/repo-documents`、`POST /api/internal/index/mark`、`POST /api/internal/conversations`、`POST /api/internal/messages`、`GET|POST|PATCH /api/internal/ideas*`、`POST /api/internal/comparisons`、`POST /api/internal/ai-metrics`、`GET /api/internal/auth/session`。
+服务间接口（`X-Internal-Token`，Nginx 对外 404）：`POST /api/internal/quota/reserve`、`GET /api/internal/repos/search`、`POST /api/internal/repos/search-github`、`GET /api/internal/repos/rank`、`GET /api/internal/repos/{fullName}`、`POST /api/internal/repos/batch`、`GET /api/internal/index/repos`、`POST /api/internal/repo-documents`、`POST /api/internal/index/mark`、`POST /api/internal/conversations`、`POST /api/internal/messages`、`GET|POST|PATCH /api/internal/ideas*`、`POST /api/internal/comparisons`、`POST /api/internal/ai-metrics`、`GET /api/internal/auth/session`。
 
 个人中心页面：`/me`（配额、画像、推荐位与资产总览）、`/me/favorites`、`/me/ideas`、`/me/comparisons`、`/me/comparisons/{id}`、`/me/conversations`、`/me/conversations/{id}`。
 
@@ -410,7 +416,7 @@ GitStarts/
 - **MySQL**：`repositories`（仓库主表，含 `category`、`platform` / `platforms`、`latest_release_tag` / `latest_release_at`、`readme_sha`、`docs_indexed_at`）+ `tags` / `repo_tags` + `sync_logs` + `repo_documents`（README 与 manifest 原文、sha、ETag、token 数、`lang` 翻译状态，唯一键 `repo_id + kind`）+ `ideas`（用户想法与结构化条件，按 `user_id` 隔离）+ `comparisons`（对比结果 JSON、cacheKey、只读 share token，按 `user_id` 隔离）+ `favorites`（收藏与备注，唯一键 `user_id + repo_id`）+ `users` / `conversations` / `messages` / `usage_daily` / `user_profiles` + `ai_metrics`（请求级 token、延迟、结果，供成本看板与告警）。
 - **Release 与多平台**：每天用 GitHub GraphQL 批量刷新 `latestRelease`（每批 50 个仓库，单次最多 1000 个）；`release_checked_at` 记录检查时间，无 Release 的仓库也记录，避免重复请求。`platforms` 由 topics / 描述 / 语言规则推导，供列表卡展示与匹配条件过滤使用。
 - **Qdrant**：`repo_chunks` 集合，dense 向量（默认 1024 维，cosine），按 Markdown 标题切成 400–800 tokens、重叠 80，payload 带 `repo_id` / `full_name` / `language` / `category` / `license` / `platform` / `stars` / `pushed_at` / `chunk_type`（`readme` / `manifest` / `repo_summary`）供过滤与追溯。point id 由 `full_name + chunk_hash` 生成 UUID，重复写入幂等。`repo_summary` 是仓库级档案摘要块，用于让产品型仓库不再依赖 README 中的偶然词面。低内存部署可开启 int8 标量量化：量化向量与 HNSW 图 `pinned` 常驻内存（约 54M + 7M），原始 float32 向量仍落盘，仅用于查询时对 Top-K 候选 rescore（`oversampling=2`），避免 2C2G 上 mmap 反复缺页读盘。
-- **缓存**：匹配结果 10 分钟、对比结果 7 天、对比 checkpoint 1 小时、榜单与元数据 5 分钟；索引 worker 用 Redis 锁 + 游标实现断点续跑。
+- **缓存**：匹配结果 10 分钟、对比结果 7 天、对比 checkpoint 1 小时、对话 checkpoint 24 小时、榜单与元数据 5 分钟；索引 worker 用 Redis 锁 + 游标实现断点续跑。
 - **评测**：`llm-service/tests/eval/dataset40-optimized.jsonl`（40 条优化需求，语料内每条至少 6 个相关仓库）与 `compare_dataset.jsonl`（3 组真实需求盲测、覆盖 10 个热门项目）；匹配评测只使用 LLM-as-Judge 指标（Hit@6 / Recall@6 / MRR@6，含 match 与 match+partial 两档），`python -m tests.eval.run_eval --dataset tests/eval/dataset40-optimized.jsonl --limit 6 --no-cache` 生成报告；最新结果见 `doc/eval/judge40-final.md`。`run_compare_eval` 生成对比报告。
 
 ## 安全与合规

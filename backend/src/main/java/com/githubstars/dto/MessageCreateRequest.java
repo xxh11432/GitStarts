@@ -8,5 +8,6 @@ public record MessageCreateRequest(
         Object toolTrace,
         Object refs,
         Integer tokensIn,
-        Integer tokensOut) {
+        Integer tokensOut,
+        String dedupKey) {
 }

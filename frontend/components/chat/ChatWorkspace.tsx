@@ -149,6 +149,15 @@ export default function ChatWorkspace({
             if (meta.quota) {
               setQuota(meta.quota);
             }
+            if (meta.replay) {
+              updateMessages(
+                messagesRef.current.map((message, index) =>
+                  index === assistantIndex
+                    ? { ...message, content: '', stopped: false }
+                    : message,
+                ),
+              );
+            }
           },
           onStatus: (stage) => setStatus(stage),
           onTool: () => setStatus('calling_tool'),

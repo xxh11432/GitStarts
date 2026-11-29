@@ -12,6 +12,8 @@ export interface ChatRepo {
   platform?: string;
   pushedAt?: string;
   topics?: string[];
+  source?: string;
+  indexed?: boolean;
 }
 
 export interface ChatQuota {
@@ -24,6 +26,8 @@ export interface ChatMeta {
   conversationId?: number | null;
   requestId?: string;
   quota?: ChatQuota;
+  resumed?: boolean;
+  replay?: boolean;
 }
 
 export type ChatStage = 'thinking' | 'answering' | 'calling_tool';

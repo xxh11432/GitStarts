@@ -17,6 +17,7 @@ import com.githubstars.entity.Message;
 import com.githubstars.exception.ConversationNotFoundException;
 import com.githubstars.mapper.ConversationMapper;
 import com.githubstars.mapper.MessageMapper;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -74,6 +75,13 @@ public class ConversationService {
         }
         // 会话归属校验：避免客户端传入他人 conversationId 造成消息注入
         Conversation conversation = find(request.userId(), request.conversationId());
+        String dedupKey = normalizeDedupKey(request.dedupKey());
+        if (dedupKey != null) {
+            Message existing = findByDedupKey(conversation.getId(), dedupKey);
+            if (existing != null) {
+                return existing.getId();
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         Message message = new Message();
         message.setConversationId(conversation.getId());
@@ -83,10 +91,36 @@ public class ConversationService {
         message.setRefs(toJson(request.refs()));
         message.setTokensIn(request.tokensIn());
         message.setTokensOut(request.tokensOut());
+        message.setDedupKey(dedupKey);
         message.setCreatedAt(now);
-        messageMapper.insert(message);
+        try {
+            messageMapper.insert(message);
+        } catch (DuplicateKeyException e) {
+            if (dedupKey != null) {
+                Message existing = findByDedupKey(conversation.getId(), dedupKey);
+                if (existing != null) {
+                    return existing.getId();
+                }
+            }
+            throw e;
+        }
         conversationMapper.touch(conversation.getId(), now);
         return message.getId();
+    }
+
+    private Message findByDedupKey(Long conversationId, String dedupKey) {
+        return messageMapper.selectOne(new LambdaQueryWrapper<Message>()
+                .eq(Message::getConversationId, conversationId)
+                .eq(Message::getDedupKey, dedupKey)
+                .last("LIMIT 1"));
+    }
+
+    private String normalizeDedupKey(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.length() <= 96 ? trimmed : trimmed.substring(0, 96);
     }
 
     public PageResult<ConversationSummary> list(Long userId, int page, int size) {

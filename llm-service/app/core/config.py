@@ -57,13 +57,32 @@ class Settings(BaseSettings):
     compare_concurrency: int = 4
     request_timeout_seconds: float = 120.0
 
-    # Chat graph (M3)
+    # Chat graph (M3 + Agent optimization)
     llm_timeout_seconds: float = 45.0
     llm_max_retries: int = 1
     llm_max_tokens: int = 1200
     chat_history_limit: int = 10
+    chat_history_char_budget: int = 12000
     chat_tool_round_limit: int = 3
     chat_persist_retries: int = 2
+    chat_graph_engine: Literal["react", "legacy"] = "react"
+    # pre_model_hook + agent + post_model_hook + tools = 4 supersteps/round; 3 rounds + final = 15
+    chat_recursion_limit: int = 18
+    chat_tool_timeout_seconds: float = 5.0
+    chat_retrieve_enabled: bool = True
+    chat_retrieve_limit: int = 6
+    chat_retrieve_timeout_seconds: float = 12.0
+    chat_doc_tool_enabled: bool = True
+    chat_web_fallback_enabled: bool = True
+    chat_web_fallback_min_results: int = 6
+    chat_web_fallback_semantic_min: float = 0.35
+    chat_web_fallback_max_items: int = 3
+    chat_web_fallback_timeout_seconds: float = 4.0
+    chat_web_fallback_score_penalty: float = 0.05
+    chat_checkpoint_enabled: bool = True
+    chat_checkpoint_ttl_seconds: int = 86400
+    chat_checkpoint_max_versions: int = 20
+    chat_query_rewrite_enabled: bool = True
 
     # Worker
     worker_enabled: bool = True
