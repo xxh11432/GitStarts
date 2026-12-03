@@ -29,6 +29,15 @@ def test_chunk_markdown_empty() -> None:
     assert chunk_markdown("   \n\n") == []
 
 
+def test_chunk_markdown_caps_pathological_long_lines() -> None:
+    # requirements.txt 的哈希长行会让 token 估算严重低估，必须按字符兜底硬切
+    line = " ".join(["--hash=sha256:" + "a" * 12000, *[f"word{index}" for index in range(30)]])
+    chunks = chunk_markdown("## requirements\n\n" + line)
+    assert len(chunks) > 1
+    assert all(len(chunk.content) <= 4000 for chunk in chunks)
+    assert "word29" in "".join(chunk.content for chunk in chunks)
+
+
 def test_clean_markdown_removes_scripts_and_html() -> None:
     raw = (
         "# Demo\n\n<script>alert(1)</script>\n"

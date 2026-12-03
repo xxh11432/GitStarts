@@ -10,6 +10,9 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
 _CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
 _WORD = re.compile(r"[A-Za-z0-9_]+")
 _PUNCT = re.compile(r"[^\sA-Za-z0-9_\u4e00-\u9fff]")
+# 安全上限：切片按字符硬限制，避免 token 估算低估（如 requirements.txt 的长哈希行）
+# 生成超过 embedding 模型单条输入上限的 chunk，导致供应商返回 400。
+MAX_CHUNK_CHARS = 4000
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,23 @@ def chunk_markdown(
                 overlap_tokens=overlap_tokens,
             )
         )
-    return chunks
+    return _enforce_char_limit(chunks, MAX_CHUNK_CHARS)
+
+
+def _enforce_char_limit(chunks: list[Chunk], max_chars: int) -> list[Chunk]:
+    """兜底硬切超长 chunk：token 估算对无空格长串会低估，不能作为唯一上限。"""
+    if max_chars <= 0:
+        return chunks
+    limited: list[Chunk] = []
+    for chunk in chunks:
+        if len(chunk.content) <= max_chars:
+            limited.append(chunk)
+            continue
+        for start in range(0, len(chunk.content), max_chars):
+            piece = chunk.content[start : start + max_chars]
+            if piece.strip():
+                limited.append(_make_chunk(chunk.section, piece, estimate_tokens(piece)))
+    return limited
 
 
 def _sections(content: str) -> list[tuple[str, str]]:

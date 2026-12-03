@@ -51,6 +51,10 @@ class EmbeddingError(RuntimeError):
     """Embedding 生成失败。"""
 
 
+class EmbeddingInputError(EmbeddingError):
+    """供应商拒绝单条输入（超长、非法字符等），与整体服务不可用区分。"""
+
+
 class EmbeddingService:
     """本地 fastembed 或供应商 API 的统一入口。
 
@@ -136,34 +140,69 @@ class EmbeddingService:
         async with httpx.AsyncClient(timeout=self._settings.request_timeout_seconds) as client:
             for start in range(0, len(texts), batch):
                 chunk = texts[start : start + batch]
-                response = None
-                # 供应商限流/抖动时短暂退避重试，避免整批索引因单次 429 失败
-                for attempt in range(3):
-                    response = await client.post(
-                        url,
-                        headers=headers,
-                        json={"model": self._settings.llm_embedding_model, "input": chunk},
-                    )
-                    if response.status_code not in (429, 500, 502, 503, 504):
-                        break
-                    if attempt < 2:
-                        await asyncio.sleep(float(attempt + 1))
-                if response is None or response.status_code >= 400:
-                    status = response.status_code if response is not None else "unknown"
-                    raise EmbeddingError(f"embedding 接口返回 {status}")
-                body = response.json()
-                data = body.get("data") if isinstance(body, dict) else None
-                if not isinstance(data, list):
-                    raise EmbeddingError("embedding 接口响应格式异常")
-                ordered = sorted(data, key=lambda item: item.get("index", 0))
-                for item in ordered:
-                    values = [float(value) for value in item.get("embedding", [])]
-                    if len(values) != self._settings.llm_embedding_dim:
-                        raise EmbeddingError(
-                            f"embedding 维度不匹配：期望 {self._settings.llm_embedding_dim}，"
-                            f"实际 {len(values)}"
-                        )
-                    vectors.append(values)
+                vectors.extend(await self._embed_batch(client, url, headers, chunk))
+        return vectors
+
+    async def _embed_batch(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        texts: list[str],
+    ) -> list[list[float]]:
+        """单批 embedding；4xx 输入错误时二分定位，避免一条坏数据拖垮整仓。"""
+        if not texts:
+            return []
+        response = None
+        # 供应商限流/抖动时短暂退避重试，避免整批索引因单次 429 失败
+        for attempt in range(3):
+            response = await client.post(
+                url,
+                headers=headers,
+                json={"model": self._settings.llm_embedding_model, "input": texts},
+            )
+            if response.status_code not in (429, 500, 502, 503, 504):
+                break
+            if attempt < 2:
+                await asyncio.sleep(float(attempt + 1))
+        if response is None:
+            raise EmbeddingError("embedding 接口无响应")
+
+        # 400/413/422 通常是输入本身有问题（超长、控制字符等）；二分后只跳过坏输入
+        if response.status_code in (400, 413, 422):
+            if len(texts) > 1:
+                middle = len(texts) // 2
+                return [
+                    *await self._embed_batch(client, url, headers, texts[:middle]),
+                    *await self._embed_batch(client, url, headers, texts[middle:]),
+                ]
+            detail = (response.text or "").replace("\n", " ")[:300]
+            raise EmbeddingInputError(
+                f"embedding 接口拒绝输入（{response.status_code}，{len(texts[0])} 字符）：{detail}"
+            )
+
+        if response.status_code >= 400:
+            detail = (response.text or "").replace("\n", " ")[:300]
+            raise EmbeddingError(f"embedding 接口返回 {response.status_code}：{detail}")
+
+        body = response.json()
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list):
+            raise EmbeddingError("embedding 接口响应格式异常")
+        ordered = sorted(data, key=lambda item: item.get("index", 0))
+        vectors: list[list[float]] = []
+        for item in ordered:
+            values = [float(value) for value in item.get("embedding", [])]
+            if len(values) != self._settings.llm_embedding_dim:
+                raise EmbeddingError(
+                    f"embedding 维度不匹配：期望 {self._settings.llm_embedding_dim}，"
+                    f"实际 {len(values)}"
+                )
+            vectors.append(values)
+        if len(vectors) != len(texts):
+            raise EmbeddingError(
+                f"embedding 返回条数不匹配：期望 {len(texts)}，实际 {len(vectors)}"
+            )
         return vectors
 
 

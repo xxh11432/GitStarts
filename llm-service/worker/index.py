@@ -94,8 +94,8 @@ async def index_readme(
         max_tokens=settings.index_chunk_max_tokens,
         overlap_tokens=settings.index_chunk_overlap_tokens,
     )
-    await vector_store.delete_repo(repo_id, chunk_type=chunk_type)
     if not chunks:
+        await vector_store.delete_repo(repo_id, chunk_type=chunk_type)
         logger.info(
             "document_empty",
             repo=repo.get("fullName"),
@@ -104,6 +104,7 @@ async def index_readme(
         )
         return 0
 
+    # 先向量化再删旧分块：embedding 失败时保留旧索引，避免把已成功索引的内容清空
     vectors = await embedding_cache.embed(chunks)
     points = build_points(
         repo=repo,
@@ -113,6 +114,15 @@ async def index_readme(
         source_url=source_url,
         chunk_type=chunk_type,
     )
+    if not points:
+        logger.warning(
+            "document_embedding_empty",
+            repo=repo.get("fullName"),
+            repo_id=repo_id,
+            chunk_type=chunk_type,
+        )
+        return 0
+    await vector_store.delete_repo(repo_id, chunk_type=chunk_type)
     count = await vector_store.upsert_chunks(points)
     logger.info(
         "repo_indexed",
