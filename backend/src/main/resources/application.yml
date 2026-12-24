@@ -84,6 +84,9 @@ github:
     release-refresh-daily: ${SYNC_RELEASE_REFRESH:2000}
 
 app:
+  wechat:
+    app-id: ${WECHAT_MOBILE_APP_ID:}
+    app-secret: ${WECHAT_MOBILE_APP_SECRET:}
   sms:
     secret-id: ${TENCENTCLOUD_SECRET_ID:}
     secret-key: ${TENCENTCLOUD_SECRET_KEY:}

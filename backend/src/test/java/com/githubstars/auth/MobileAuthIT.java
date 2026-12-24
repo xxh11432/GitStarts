@@ -58,10 +58,12 @@ class MobileAuthIT {
     @Autowired AuthTokens tokens;
     @LocalServerPort int port;
     @MockitoBean SmsSender sms;
+    @MockitoBean WechatClient wechat;
     private final AtomicReference<String> last = new AtomicReference<>();
     private static final String PREFIX = "gs:{mobile-auth}:";
 
     @BeforeEach void setup() {
+        when(wechat.appId()).thenReturn("mobile");
         when(sms.configured()).thenReturn(true);
         when(sms.send(anyString(), anyString(), eq(5))).thenAnswer(call -> {
             last.set(call.getArgument(1));
@@ -262,6 +264,80 @@ class MobileAuthIT {
         browser.request("/account/phone/bind", body, 400);
         assertTrue(protection.phone(number(30)).uid().equals(db.queryForObject(
                 "SELECT provider_uid FROM user_identities WHERE user_id=? AND provider='phone'", String.class, owner)));
+    }
+
+    private String startWechat(Browser browser, boolean binding) throws Exception {
+        return browser.request((binding ? "/account" : "/auth") + "/wechat/start", Map.of(), 200)
+                .get("state").asText();
+    }
+
+    @Test void wechatWrongSessionStateReplayAndExplicitRegistration() throws Exception {
+        var guest = new Browser();
+        var other = new Browser();
+        guest.csrf();
+        other.csrf();
+        String open = tokens.opaque();
+        when(wechat.exchange(anyString())).thenReturn(open);
+        String state = startWechat(guest, false);
+        String code = tokens.opaque();
+        var body = Map.of("code", code, "state", state);
+        other.request("/auth/wechat/exchange", body, 400);
+        guest.request("/auth/wechat/exchange", Map.of("code", code, "state", tokens.opaque()), 400);
+        verify(wechat, never()).exchange(anyString());
+        var response = guest.request("/auth/wechat/exchange", body, 200);
+        assertEquals("registration_required", response.get("status").asText());
+        assertFalse(response.toString().contains(open));
+        assertEquals(2, response.size());
+        guest.request("/auth/me", null, 401);
+        guest.request("/auth/wechat/exchange", body, 400);
+        guest.request("/auth/wechat/exchange", Map.of("code", code, "state", startWechat(guest, false)), 400);
+        verify(wechat, times(1)).exchange(anyString());
+        var ticket = Map.of("registrationTicket", response.get("registrationTicket").asText());
+        guest.request("/auth/phone/register", ticket, 400);
+        other.request("/auth/wechat/register", ticket, 400);
+        guest.request("/auth/wechat/register", ticket, 201);
+        var user = guest.request("/auth/me", null, 200).path("id").asLong();
+        var login = other.request("/auth/wechat/exchange",
+                Map.of("state", startWechat(other, false), "code", tokens.opaque()), 200);
+        assertEquals("authenticated", login.get("status").asText());
+        assertEquals(1, login.size());
+        assertEquals(user, other.request("/auth/me", null, 200).path("id").asLong());
+    }
+
+    @Test void wechatBindingRequiresOriginalAccountAndRejectsConflicts() throws Exception {
+        var first = new Browser();
+        var second = new Browser();
+        var guest = new Browser();
+        guest.csrf();
+        first.request("/auth/phone/register", Map.of("registrationTicket", first.ticket(number(51))), 201);
+        second.request("/auth/phone/register", Map.of("registrationTicket", second.ticket(number(52))), 201);
+        first.csrf();
+        second.csrf();
+        var user = first.request("/auth/me", null, 200).path("id").asLong();
+        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
+        var input = Map.of("state", startWechat(first, true), "code", tokens.opaque());
+        guest.request("/auth/wechat/exchange", input, 400);
+        second.request("/account/wechat/bind", input, 400);
+        first.request("/account/wechat/bind", input, 204);
+        second.request("/account/wechat/bind",
+                Map.of("state", startWechat(second, true), "code", tokens.opaque()), 409);
+        guest.request("/auth/wechat/exchange",
+                Map.of("state", startWechat(guest, false), "code", tokens.opaque()), 200);
+        assertEquals(user, guest.request("/auth/me", null, 200).path("id").asLong());
+    }
+
+    @Test void providerTimeoutOrExpiryCannotBeReplayed() throws Exception {
+        Browser browser = new Browser();
+        browser.csrf();
+        String stale = startWechat(browser, false);
+        redis.expire(PREFIX + "wechat-state:" + tokens.handle("state", stale), Duration.ZERO);
+        browser.request("/auth/wechat/exchange", Map.of("code", tokens.opaque(), "state", stale), 400);
+        when(wechat.exchange(anyString())).thenThrow(AuthFailure.wechat());
+        var input = Map.of("state", startWechat(browser, false), "code", tokens.opaque());
+        browser.request("/auth/wechat/exchange", input, 503);
+        browser.request("/auth/wechat/exchange", input, 400);
+        verify(wechat, times(1)).exchange(anyString());
+        browser.request("/auth/me", null, 401);
     }
 
     @Test void failuresKeepCooldownAndLeaveNoUsableChallenge() {

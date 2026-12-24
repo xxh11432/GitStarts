@@ -265,6 +265,7 @@ uv run python -m worker
 | `SYNC_APPLICATION_BATCH` / `SYNC_APPLICATION_TOPIC_BATCH` | 新增名额优先给可落地成品的条数（默认 1000）/ 单个应用形态 topic 上限（默认 200） |
 | `SYNC_ACTIVE_DAYS` / `SYNC_LANGUAGE_BATCH` | 活跃判定天数（默认 90）/ 每种语言补齐上限（默认 100） |
 | `SYNC_RELEASE_REFRESH` | 每日 Release 刷新上限（默认 2000） |
+| `WECHAT_MOBILE_APP_ID` / `WECHAT_MOBILE_APP_SECRET` | 微信开放平台移动应用，AppSecret 仅在 backend 注入。AppID 必须与 Android 签名和包名对应 |
 | `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` | 仅 backend 使用的受限 SMS 发送凭据 |
 | `TENCENTCLOUD_SMS_SDK_APP_ID` / `TENCENTCLOUD_SMS_SIGN_NAME` / `TENCENTCLOUD_SMS_TEMPLATE_ID` / `TENCENTCLOUD_SMS_REGION` | 已审核的短信应用、签名、模板和地域，缺失则不发送 |
 | `IDENTITY_LOOKUP_KEY` / `IDENTITY_DATA_KEY` | 仅 backend 使用，两把不同的 Base64 编码 32 字节随机密钥。分别用于移动身份查找与加密，缺失时禁用移动身份入口 |

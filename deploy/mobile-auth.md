@@ -16,6 +16,18 @@
 
 Redis Lua 原子执行限流、激活、验证与消费。有效期 5 分钟，每个号码 60 秒冷却，每小时号码 5 次、来源 20 次、设备会话 10 次，全站每分钟 100 次、每天 3000 次。来源按入口 Nginx 看到的对端地址计算，经过 CDN 时需先配置可信边缘地址还原。设备维度使用匿名会话，清空 Cookie 后仍受号码、来源和总量约束。错误 5 次作废。同一号码同用途重发成功后旧码失效。微信和手机注册票据不能互用。注册票据只在同一会话 5 分钟内一次有效，取消无需请求。
 
+## 微信移动应用授权
+
+| POST 路径 | 输入 | 结果 |
+| --- | --- | --- |
+| /api/auth/wechat/start | 空对象 | 200，state、appId、expiresIn。回调前核对移动应用 AppID |
+| /api/auth/wechat/exchange | code、state | 200，返回与手机验证相同的 status 和可选注册票据 |
+| /api/auth/wechat/register | registrationTicket | 用户确认后调用，201 |
+| /api/account/wechat/start | 空对象 | 已登录且近期验证，200，返回绑定用途的 state、appId、expiresIn |
+| /api/account/wechat/bind | code、state | 原会话、原账号下绑定，204 |
+
+state 按用途、会话和用户隔离，5 分钟内一次有效。兑换前消费 state，并保留 10 分钟的 code 防重放标记。Redis 只存带密钥的查找标记和受保护的身份。上游兑换通过固定 HTTPS 地址完成，超时不重放。回调取消时不发兑换请求。微信 access token、refresh token、UnionID 不回传，当前只按单个移动应用的 AppID 与 OpenID 识别。网站应用的扫码 code 不能提交到移动兑换接口，不跨 AppID 合并账号。
+
 ## 错误与配置
 
 | HTTP | code | 客户端行为 |
@@ -24,9 +36,9 @@ Redis Lua 原子执行限流、激活、验证与消费。有效期 5 分钟，�
 | 401、403 | unauthorized、forbidden、recent_auth_required | 区分登录失效、请求校验和近期验证要求。绑定要求 10 分钟内验证过当前会话 |
 | 409 | identity_conflict、already_authenticated | 不覆盖、不合并，先核对当前账号 |
 | 429 | rate_limited | 等待 retryAfter 或 Retry-After，单位秒 |
-| 503 | sms_unavailable、auth_unavailable | 未配置、未送达或结果未知时提示手动重试，遵守剩余冷却 |
+| 503 | sms_unavailable、wechat_unavailable、auth_unavailable | 未配置、未送达或结果未知时提示手动重试，遵守剩余冷却 |
 
-生产只在 backend 注入 README 列出的 IDENTITY、TENCENTCLOUD 配置。必须先执行[身份迁移](android-identities.md)。短信 SDK 禁止调试及自动重试。不要把 provider 原始错误、挑战、票据、验证码、完整号码或用户内容写入日志。
+生产只在 backend 注入 README 列出的 IDENTITY、TENCENTCLOUD 和 WECHAT_MOBILE 配置。必须先执行[身份迁移](android-identities.md)。短信 SDK 禁止调试及自动重试。不要把 provider 原始错误、挑战、票据、验证码、完整号码或用户内容写入日志。
 
 ## 隔离测试
 

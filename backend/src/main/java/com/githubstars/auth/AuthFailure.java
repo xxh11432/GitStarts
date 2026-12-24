@@ -28,6 +28,10 @@ public final class AuthFailure extends RuntimeException {
         return new AuthFailure(503, "auth_unavailable", "登录服务暂时不可用", 0);
     }
 
+    public static AuthFailure wechat() {
+        return new AuthFailure(503, "wechat_unavailable", "微信授权暂时不可用，请稍后再试", 0);
+    }
+
     public static AuthFailure sms(int seconds) {
         return new AuthFailure(503, "sms_unavailable", "暂时无法发送短信，请稍后再试", seconds);
     }

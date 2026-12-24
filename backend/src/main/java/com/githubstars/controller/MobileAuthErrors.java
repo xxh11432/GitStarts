@@ -17,7 +17,7 @@ import java.util.Map;
 
 /** Do not serialize or log request bodies, provider errors, raw SQL or token parsing failures. */
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = PhoneController.class)
+@RestControllerAdvice(assignableTypes = {PhoneController.class, WechatController.class})
 public class MobileAuthErrors {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handle(Exception error) {
