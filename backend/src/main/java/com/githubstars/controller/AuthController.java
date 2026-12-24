@@ -2,7 +2,7 @@ package com.githubstars.controller;
 
 import com.githubstars.dto.MeResponse;
 import com.githubstars.security.OAuth2LoginSuccessHandler;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.security.SafeRedirect;
 import com.githubstars.service.QuotaService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,7 +41,7 @@ public class AuthController {
     }
 
     @GetMapping("/auth/me")
-    public MeResponse me(@AuthenticationPrincipal OAuth2UserPrincipal principal) {
+    public MeResponse me(@AuthenticationPrincipal BusinessPrincipal principal) {
         return new MeResponse(principal.getUserId(), principal.getNickname(), principal.getAvatarUrl(),
                 quotaService.current(principal.getUserId()));
     }

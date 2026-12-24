@@ -1,7 +1,7 @@
 package com.githubstars.controller;
 
 import com.githubstars.dto.QuotaResponse;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.QuotaService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,7 +17,7 @@ public class QuotaController {
     }
 
     @GetMapping("/quota")
-    public QuotaResponse quota(@AuthenticationPrincipal OAuth2UserPrincipal principal) {
+    public QuotaResponse quota(@AuthenticationPrincipal BusinessPrincipal principal) {
         return quotaService.current(principal.getUserId());
     }
 }

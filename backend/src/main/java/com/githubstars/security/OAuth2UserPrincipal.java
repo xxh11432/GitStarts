@@ -11,7 +11,7 @@ import java.util.Map;
 /**
  * 会话中保存的登录主体。只保留业务需要的字段，避免把 GitHub 全量响应写进 Redis。
  */
-public class OAuth2UserPrincipal implements OAuth2User, Serializable {
+public class OAuth2UserPrincipal implements OAuth2User, BusinessPrincipal, Serializable {
 
     @Serial
     private static final long serialVersionUID = 1L;

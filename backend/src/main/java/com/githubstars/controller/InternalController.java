@@ -22,7 +22,7 @@ import com.githubstars.dto.RepoDocumentUpsertRequest;
 import com.githubstars.dto.RepoReadmeResponse;
 import com.githubstars.dto.RepoResponse;
 import com.githubstars.dto.RepoSummaryUpdateRequest;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.ComparisonService;
 import com.githubstars.service.ConversationService;
 import com.githubstars.service.DocumentService;
@@ -318,7 +318,7 @@ public class InternalController {
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken
-                || !(authentication.getPrincipal() instanceof OAuth2UserPrincipal principal)) {
+                || !(authentication.getPrincipal() instanceof BusinessPrincipal principal)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("code", "unauthorized"));
         }

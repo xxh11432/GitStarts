@@ -84,6 +84,9 @@ github:
     release-refresh-daily: ${SYNC_RELEASE_REFRESH:2000}
 
 app:
+  identity:
+    lookup-key: ${IDENTITY_LOOKUP_KEY:}
+    data-key: ${IDENTITY_DATA_KEY:}
   # 部署环境：production 下启用启动期安全自检
   environment: ${ENVIRONMENT:production}
   # 登录成功后回跳的前端地址（Nginx 入口）

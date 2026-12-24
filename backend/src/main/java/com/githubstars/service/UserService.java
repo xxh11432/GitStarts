@@ -3,6 +3,8 @@ package com.githubstars.service;
 import com.githubstars.entity.User;
 import com.githubstars.entity.UserProfile;
 import com.githubstars.mapper.UserMapper;
+import com.githubstars.security.IdentityKey;
+import org.springframework.transaction.annotation.Isolation;
 import com.githubstars.mapper.UserProfileMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -18,7 +20,10 @@ public class UserService {
     private final UserMapper userMapper;
     private final UserProfileMapper userProfileMapper;
 
-    public UserService(UserMapper userMapper, UserProfileMapper userProfileMapper) {
+    private final IdentityService identities;
+
+    public UserService(UserMapper userMapper, UserProfileMapper userProfileMapper, IdentityService identities) {
+        this.identities = identities;
         this.userMapper = userMapper;
         this.userProfileMapper = userProfileMapper;
     }
@@ -26,11 +31,15 @@ public class UserService {
     /**
      * GitHub 登录时落库：首次创建，之后刷新昵称 / 头像 / 最近登录时间。
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public User findOrCreateGithub(String providerUid, String login, String nickname,
                                    String avatarUrl, String email) {
         LocalDateTime now = LocalDateTime.now();
-        User user = userMapper.findByProviderUid(PROVIDER_GITHUB, providerUid);
+        IdentityKey key = IdentityKey.github(providerUid);
+        Long mappedId = identities.owner(key);
+        User user = mappedId == null
+                ? userMapper.findByProviderUid(PROVIDER_GITHUB, providerUid)
+                : requireById(mappedId);
         if (user == null) {
             User created = new User();
             created.setProvider(PROVIDER_GITHUB);
@@ -42,7 +51,7 @@ public class UserService {
             created.setLastLoginAt(now);
             try {
                 userMapper.insert(created);
-                return created;
+                user = created;
             } catch (DuplicateKeyException e) {
                 // 并发首次登录：唯一键兜底后重新读取
                 user = userMapper.findByProviderUid(PROVIDER_GITHUB, providerUid);
@@ -51,6 +60,8 @@ public class UserService {
                 }
             }
         }
+        // Also covers GitHub logins during a rolling upgrade before the old writer is retired.
+        identities.bind(user.getId(), key);
         user.setNickname(nickname);
         user.setAvatarUrl(avatarUrl);
         if (email != null && !email.isBlank()) {

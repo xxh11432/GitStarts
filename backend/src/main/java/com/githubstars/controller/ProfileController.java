@@ -3,7 +3,7 @@ package com.githubstars.controller;
 import com.githubstars.dto.ProfileResponse;
 import com.githubstars.dto.ProfileUpdateRequest;
 import com.githubstars.dto.RecommendationResponse;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.ProfileService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -29,18 +29,18 @@ public class ProfileController {
     }
 
     @GetMapping
-    public ProfileResponse get(@AuthenticationPrincipal OAuth2UserPrincipal principal) {
+    public ProfileResponse get(@AuthenticationPrincipal BusinessPrincipal principal) {
         return profileService.get(principal.getUserId());
     }
 
     @PutMapping
-    public ProfileResponse update(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ProfileResponse update(@AuthenticationPrincipal BusinessPrincipal principal,
                                   @RequestBody ProfileUpdateRequest request) {
         return profileService.update(principal.getUserId(), request);
     }
 
     @GetMapping("/recommendations")
-    public List<RecommendationResponse> recommendations(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public List<RecommendationResponse> recommendations(@AuthenticationPrincipal BusinessPrincipal principal,
                                                         @RequestParam(defaultValue = "6") int limit) {
         return profileService.recommendations(principal.getUserId(), limit);
     }

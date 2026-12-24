@@ -5,7 +5,7 @@ import com.githubstars.dto.FavoriteResponse;
 import com.githubstars.dto.FavoriteStatusResponse;
 import com.githubstars.dto.FavoriteUpdateRequest;
 import com.githubstars.dto.PageResult;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.FavoriteService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -35,20 +35,20 @@ public class FavoriteController {
     }
 
     @PostMapping
-    public FavoriteResponse create(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public FavoriteResponse create(@AuthenticationPrincipal BusinessPrincipal principal,
                                    @RequestBody FavoriteCreateRequest request) {
         return favoriteService.create(principal.getUserId(), request);
     }
 
     @GetMapping
-    public PageResult<FavoriteResponse> list(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public PageResult<FavoriteResponse> list(@AuthenticationPrincipal BusinessPrincipal principal,
                                              @RequestParam(defaultValue = "1") int page,
                                              @RequestParam(defaultValue = "20") int size) {
         return favoriteService.list(principal.getUserId(), page, size);
     }
 
     @GetMapping("/status")
-    public FavoriteStatusResponse status(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public FavoriteStatusResponse status(@AuthenticationPrincipal BusinessPrincipal principal,
                                          @RequestParam String fullName) {
         return favoriteService.status(principal.getUserId(), fullName);
     }
@@ -58,20 +58,20 @@ public class FavoriteController {
      */
     @GetMapping("/statuses")
     public Map<String, FavoriteStatusResponse> statuses(
-            @AuthenticationPrincipal OAuth2UserPrincipal principal,
+            @AuthenticationPrincipal BusinessPrincipal principal,
             @RequestParam String fullNames) {
         return favoriteService.statuses(principal.getUserId(), List.of(fullNames.split(",")));
     }
 
     @PatchMapping("/{id}")
-    public FavoriteResponse update(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public FavoriteResponse update(@AuthenticationPrincipal BusinessPrincipal principal,
                                    @PathVariable Long id,
                                    @RequestBody FavoriteUpdateRequest request) {
         return favoriteService.update(principal.getUserId(), id, request);
     }
 
     @DeleteMapping("/{id}")
-    public Map<String, Object> delete(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> delete(@AuthenticationPrincipal BusinessPrincipal principal,
                                       @PathVariable Long id) {
         favoriteService.delete(principal.getUserId(), id);
         return Map.of("ok", true);

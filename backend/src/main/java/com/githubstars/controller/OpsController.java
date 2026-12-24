@@ -3,6 +3,7 @@ package com.githubstars.controller;
 import com.githubstars.dto.OpsMetricsResponse;
 import com.githubstars.dto.QuotaRefundRequest;
 import com.githubstars.entity.QuotaLedger;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.security.OAuth2UserPrincipal;
 import com.githubstars.service.OpsMetricsService;
 import com.githubstars.service.QuotaService;
@@ -40,12 +41,12 @@ public class OpsController {
         this.allowedLogins = Arrays.stream(logins.split(","))
                 .map(String::trim)
                 .filter(value -> !value.isEmpty())
-                .map(String::toLowerCase)
+                .map(value -> value.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
     }
 
     @GetMapping("/ops/metrics")
-    public ResponseEntity<Object> metrics(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ResponseEntity<Object> metrics(@AuthenticationPrincipal BusinessPrincipal principal,
                                           @RequestParam(defaultValue = "7") int days) {
         if (!allowed(principal)) {
             return forbidden();
@@ -57,7 +58,7 @@ public class OpsController {
      * 运营工具：按 requestId / idemKey 查询扣费账本，便于对账与用户申诉。
      */
     @GetMapping("/ops/quota/ledger")
-    public ResponseEntity<Object> ledger(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ResponseEntity<Object> ledger(@AuthenticationPrincipal BusinessPrincipal principal,
                                          @RequestParam(required = false) String idemKey,
                                          @RequestParam(required = false) String requestId) {
         if (!allowed(principal)) {
@@ -71,7 +72,7 @@ public class OpsController {
      * 运营工具：按幂等键或 requestId 补退一次额度，重复调用幂等。
      */
     @PostMapping("/ops/quota/refund")
-    public ResponseEntity<Object> refund(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ResponseEntity<Object> refund(@AuthenticationPrincipal BusinessPrincipal principal,
                                          @RequestBody QuotaRefundRequest request) {
         if (!allowed(principal)) {
             return forbidden();
@@ -80,9 +81,10 @@ public class OpsController {
         return ResponseEntity.ok(Map.of("ok", ok));
     }
 
-    private boolean allowed(OAuth2UserPrincipal principal) {
-        String login = principal == null ? null : principal.getLogin();
-        return login != null && allowedLogins.contains(login.toLowerCase());
+    private boolean allowed(BusinessPrincipal principal) {
+        if (!(principal instanceof OAuth2UserPrincipal github)) return false;
+        String login = github.getLogin();
+        return login != null && allowedLogins.contains(login.toLowerCase(java.util.Locale.ROOT));
     }
 
     private ResponseEntity<Object> forbidden() {

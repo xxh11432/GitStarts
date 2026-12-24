@@ -85,6 +85,29 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uk_provider (provider, provider_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Android 02: retain users.id and all legacy ownership. Fail on a mismatched mapping.
+CREATE TABLE IF NOT EXISTS user_identities (
+    id             BIGINT PRIMARY KEY AUTO_INCREMENT,
+    user_id        BIGINT NOT NULL,
+    provider       VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    issuer         VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    provider_uid   VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    encrypted_uid  VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    verified_at    DATETIME NOT NULL,
+    created_at     DATETIME NOT NULL,
+    UNIQUE KEY uk_identity (provider, issuer, provider_uid),
+    UNIQUE KEY uk_user_provider (user_id, provider),
+    CONSTRAINT fk_identity_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO user_identities (user_id, provider, issuer, provider_uid, verified_at, created_at)
+SELECT u.id, 'github', 'github.com', u.provider_uid,
+       COALESCE(u.last_login_at, u.created_at, NOW()), COALESCE(u.created_at, NOW())
+FROM users u
+LEFT JOIN user_identities i ON i.user_id = u.id AND i.provider = 'github'
+    AND i.issuer = 'github.com' AND i.provider_uid = u.provider_uid
+WHERE u.provider = 'github' AND i.id IS NULL;
+
 -- 用户画像（M6 使用，M1 建表）
 CREATE TABLE IF NOT EXISTS user_profiles (
     user_id     BIGINT PRIMARY KEY,

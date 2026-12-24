@@ -1,6 +1,6 @@
 package com.githubstars.controller;
 
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.AccountService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -28,7 +28,7 @@ public class AccountController {
     }
 
     @DeleteMapping
-    public Map<String, Object> delete(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> delete(@AuthenticationPrincipal BusinessPrincipal principal,
                                       HttpServletRequest request,
                                       HttpServletResponse response) {
         accountService.delete(principal.getUserId());

@@ -75,6 +75,8 @@ rank = 加权 rerank 分数
 
 ## 当前进度
 
+- **Android 02** 已加入多身份映射。部署前先按[身份迁移说明](deploy/android-identities.md)执行幂等建表与 GitHub 回填。
+
 **已实现**
 
 - GitHub 采集：分层发现式全量（高星基石 → 近期活跃 → 近期热点 → 语言补齐，默认目标 3000 个仓库）、定时增量同步、令牌桶限流、Redis 分布式锁、采集日志
@@ -263,6 +265,7 @@ uv run python -m worker
 | `SYNC_APPLICATION_BATCH` / `SYNC_APPLICATION_TOPIC_BATCH` | 新增名额优先给可落地成品的条数（默认 1000）/ 单个应用形态 topic 上限（默认 200） |
 | `SYNC_ACTIVE_DAYS` / `SYNC_LANGUAGE_BATCH` | 活跃判定天数（默认 90）/ 每种语言补齐上限（默认 100） |
 | `SYNC_RELEASE_REFRESH` | 每日 Release 刷新上限（默认 2000） |
+| `IDENTITY_LOOKUP_KEY` / `IDENTITY_DATA_KEY` | 仅 backend 使用，两把不同的 Base64 编码 32 字节随机密钥。分别用于移动身份查找与加密，缺失时禁用移动身份入口 |
 | `AUTH_GITHUB_CLIENT_ID` / `AUTH_GITHUB_CLIENT_SECRET` | GitHub OAuth App 凭据；回调地址填 `http://<host>/api/auth/github/callback` |
 | `AUTH_GITHUB_REDIRECT_URI` / `APP_FRONTEND_URL` | 回调地址与登录成功后的前端回跳地址 |
 | `SESSION_COOKIE_SECURE` | 会话 Cookie 是否仅 HTTPS 发送；生产开启，本地 HTTP 需为 `false` |

@@ -4,7 +4,7 @@ import com.githubstars.dto.IdeaCreateRequest;
 import com.githubstars.dto.IdeaResponse;
 import com.githubstars.dto.IdeaUpdateRequest;
 import com.githubstars.dto.PageResult;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.IdeaService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,27 +30,27 @@ public class IdeaController {
     }
 
     @PostMapping
-    public IdeaResponse create(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public IdeaResponse create(@AuthenticationPrincipal BusinessPrincipal principal,
                                @RequestBody IdeaCreateRequest request) {
         return ideaService.create(new IdeaCreateRequest(principal.getUserId(), request.title(),
                 request.rawText(), request.structured()));
     }
 
     @GetMapping
-    public PageResult<IdeaResponse> list(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public PageResult<IdeaResponse> list(@AuthenticationPrincipal BusinessPrincipal principal,
                                          @RequestParam(defaultValue = "1") int page,
                                          @RequestParam(defaultValue = "20") int size) {
         return ideaService.list(principal.getUserId(), page, size);
     }
 
     @GetMapping("/{id}")
-    public IdeaResponse get(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public IdeaResponse get(@AuthenticationPrincipal BusinessPrincipal principal,
                             @PathVariable Long id) {
         return ideaService.get(id, principal.getUserId());
     }
 
     @PatchMapping("/{id}")
-    public IdeaResponse update(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public IdeaResponse update(@AuthenticationPrincipal BusinessPrincipal principal,
                                @PathVariable Long id,
                                @RequestBody IdeaUpdateRequest request) {
         return ideaService.update(id, principal.getUserId(), request);

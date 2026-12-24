@@ -4,7 +4,7 @@ import com.githubstars.dto.ComparisonResponse;
 import com.githubstars.dto.ComparisonShareResponse;
 import com.githubstars.dto.ComparisonSummary;
 import com.githubstars.dto.PageResult;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.ComparisonService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -31,13 +31,13 @@ public class ComparisonController {
     }
 
     @GetMapping("/{id}")
-    public ComparisonResponse get(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ComparisonResponse get(@AuthenticationPrincipal BusinessPrincipal principal,
                                   @PathVariable Long id) {
         return comparisonService.get(id, principal.getUserId());
     }
 
     @GetMapping
-    public PageResult<ComparisonSummary> list(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public PageResult<ComparisonSummary> list(@AuthenticationPrincipal BusinessPrincipal principal,
                                               @RequestParam(defaultValue = "1") int page,
                                               @RequestParam(defaultValue = "20") int size,
                                               @RequestParam(required = false) Long ideaId) {
@@ -45,20 +45,20 @@ public class ComparisonController {
     }
 
     @PostMapping("/{id}/share")
-    public Map<String, Object> share(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> share(@AuthenticationPrincipal BusinessPrincipal principal,
                                      @PathVariable Long id) {
         return Map.of("token", comparisonService.share(id, principal.getUserId()));
     }
 
     @PostMapping("/{id}/share/revoke")
-    public Map<String, Object> revokeShare(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> revokeShare(@AuthenticationPrincipal BusinessPrincipal principal,
                                            @PathVariable Long id) {
         comparisonService.revokeShare(id, principal.getUserId());
         return Map.of("ok", true);
     }
 
     @DeleteMapping("/{id}")
-    public Map<String, Object> delete(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> delete(@AuthenticationPrincipal BusinessPrincipal principal,
                                       @PathVariable Long id) {
         comparisonService.delete(id, principal.getUserId());
         return Map.of("ok", true);

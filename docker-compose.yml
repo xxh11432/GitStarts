@@ -125,6 +125,8 @@ services:
       AUTH_GITHUB_REDIRECT_URI: ${AUTH_GITHUB_REDIRECT_URI:-http://localhost/api/auth/github/callback}
       # 生产默认 true；本地 HTTP 调试需在 .env 显式设为 false
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      IDENTITY_LOOKUP_KEY: ${IDENTITY_LOOKUP_KEY:-}
+      IDENTITY_DATA_KEY: ${IDENTITY_DATA_KEY:-}
       SESSION_TTL: ${SESSION_TTL:-7d}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
       QUOTA_CHAT_DAILY: ${QUOTA_CHAT_DAILY:-30}

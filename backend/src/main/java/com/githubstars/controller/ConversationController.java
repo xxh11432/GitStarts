@@ -3,7 +3,7 @@ package com.githubstars.controller;
 import com.githubstars.dto.ConversationDetail;
 import com.githubstars.dto.ConversationSummary;
 import com.githubstars.dto.PageResult;
-import com.githubstars.security.OAuth2UserPrincipal;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.ConversationService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -29,20 +29,20 @@ public class ConversationController {
     }
 
     @GetMapping
-    public PageResult<ConversationSummary> list(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public PageResult<ConversationSummary> list(@AuthenticationPrincipal BusinessPrincipal principal,
                                                 @RequestParam(defaultValue = "1") int page,
                                                 @RequestParam(defaultValue = "20") int size) {
         return conversationService.list(principal.getUserId(), page, size);
     }
 
     @GetMapping("/{id}")
-    public ConversationDetail get(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public ConversationDetail get(@AuthenticationPrincipal BusinessPrincipal principal,
                                   @PathVariable Long id) {
         return conversationService.get(principal.getUserId(), id);
     }
 
     @DeleteMapping("/{id}")
-    public Map<String, Object> delete(@AuthenticationPrincipal OAuth2UserPrincipal principal,
+    public Map<String, Object> delete(@AuthenticationPrincipal BusinessPrincipal principal,
                                       @PathVariable Long id) {
         conversationService.delete(principal.getUserId(), id);
         return Map.of("ok", true);
