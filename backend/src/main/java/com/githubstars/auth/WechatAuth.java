@@ -32,6 +32,11 @@ public class WechatAuth {
     public IdentityKey verified(AuthScope scope, String state, String code) {
         if (code == null || !code.matches("[A-Za-z0-9_-]{1,256}")) throw AuthFailure.invalid();
         String id = store.consume("wechat-state", tokens.handle("state", state), tokens.scope(scope));
+        return exchangeCode(id, code);
+    }
+
+    IdentityKey exchangeCode(String id, String code) {
+        if (code == null || !code.matches("[A-Za-z0-9_-]{1,256}")) throw AuthFailure.invalid();
         if (!id.equals(client.appId())) throw AuthFailure.invalid();
         // One code cannot be used with a second state, even if the first provider request timed out.
         store.issue("wechat-used", tokens.tag("wechat-code", id, code), "used", "1", 600);

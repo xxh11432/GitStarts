@@ -41,7 +41,7 @@ export default function AccountDangerZone() {
             Danger zone / 删除账号
           </h2>
           <p className="mt-1 max-w-xl text-[11px] leading-relaxed text-muted-foreground">
-            将清理账号下的收藏、想法、对比记录、会话历史、画像与用量数据，操作不可恢复。
+            将清理手机号和微信绑定、收藏、想法、对比记录、会话历史、画像与用量数据，操作不可恢复。
           </p>
         </div>
         <AlertDialog>
@@ -55,7 +55,7 @@ export default function AccountDangerZone() {
             <AlertDialogHeader>
               <AlertDialogTitle className="font-display">确认永久删除账号？</AlertDialogTitle>
               <AlertDialogDescription className="text-[12px] leading-relaxed">
-                删除账号会永久清除你的收藏、想法、对比、会话与画像，且无法恢复。
+                删除账号会永久清除手机号和微信绑定、收藏、想法、对比、会话与画像，且无法恢复。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

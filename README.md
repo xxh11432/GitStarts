@@ -75,6 +75,7 @@ rank = 加权 rerank 分数
 
 ## 当前进度
 
+- **Android 05** 手机号和微信登录与网页绑定已完成本机隔离测试，真实供应商仍待配置。详见[接口与测试](deploy/mobile-auth.md)。
 - **Android 02** 已加入多身份映射。部署前先按[身份迁移说明](deploy/android-identities.md)执行幂等建表与 GitHub 回填。
 
 **已实现**

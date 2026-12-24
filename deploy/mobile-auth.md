@@ -28,6 +28,16 @@ Redis Lua 原子执行限流、激活、验证与消费。有效期 5 分钟，�
 
 state 按用途、会话和用户隔离，5 分钟内一次有效。兑换前消费 state，并保留 10 分钟的 code 防重放标记。Redis 只存带密钥的查找标记和受保护的身份。上游兑换通过固定 HTTPS 地址完成，超时不重放。回调取消时不发兑换请求。微信 access token、refresh token、UnionID 不回传，当前只按单个移动应用的 AppID 与 OpenID 识别。网站应用的扫码 code 不能提交到移动兑换接口，不跨 AppID 合并账号。
 
+## 网页绑定移动微信
+
+网页应用与移动应用的 AppID 和 OpenID 可以不同。网页“我的 → 账号设置”通过以下步骤验证移动应用中的身份。全部请求使用各自设备的独立会话，POST 均要求 CSRF。
+
+1. 网页 GET /api/account/identities 读取 providers 和 recent。绑定需要最近 10 分钟验证过当前用户，否则用原 GitHub 账号重新授权。
+2. 网页 POST /api/account/wechat/pair/start，空对象，得到一次性 pairingCode 与 expiresIn。只在本人 App 中输入该配对码。
+3. 游客 App POST /api/auth/wechat/pair/start，提交 pairingCode，得到配对专用 state、appId 和 expiresIn。用户在微信授权后，App POST /api/auth/wechat/pair/exchange 提交 code 和 state，返回另一份 pairingCode 作为确认码。此步骤不会创建账号或登录。
+4. 用户在原网页输入 App 确认码，点击确认后 POST /api/account/wechat/pair/confirm 提交 pairingCode。服务端再次检查近期登录、原账号与原会话，成功返回 204。不同时满足双方验证就不会绑定。两种短码分别为 12 位随机字符，每一步最多 5 分钟，禁止发送给他人，过期重来。
+5. 回到 App 重新登录。后端通过 AppID 和 OpenID 找回同一个 users.id。若提示冲突，保留两个账号和原有数据。
+
 ## 错误与配置
 
 | HTTP | code | 客户端行为 |
@@ -45,3 +55,7 @@ state 按用途、会话和用户隔离，5 分钟内一次有效。兑换前消
 在仓库根目录执行 `python deploy/test_mobile_auth.py`。需 Python 3.10+、MySQL 8、Redis 5+、JDK 17、Maven 在 PATH 中。脚本使用随机端口、本机回环地址、临时数据目录和运行时凭据，无需 .env。Java 通过随机 HTTP 端口跑 Spring Security、Spring Session、Redis 脚本和 MySQL，替换实际发送适配器。不会向运营商投递。另在 backend 内执行 `mvn package` 运行单测。
 
 尚未验证供应商签名、模板、短信投递、真实 GitHub OAuth 和公网代理。通过上述测试不等于真实渠道已配置。
+
+## 网页回归
+
+本机 OAuth 替身可验证 GitHub 回调、网页绑定和两种移动登录的用户 ID 一致，检查旧收藏、历史、额度和第二个账号的冲突。该用例也由上述隔离脚本执行。前端在 frontend 目录执行 `npm ci` 和 `npm run build`。使用临时目录安装 jsdom 26.1.0 并将 NODE_PATH 指向其 node_modules 后，执行 `node --test tests/bindings.test.cjs`。组件测试覆盖换号、取消、冲突、确认和近期验证提示。真实浏览器、多设备和供应商回调仍需要在预发布环境复核。网页仍只提供原有 GitHub 登录入口，纯移动账号不能直接用手机或微信登录网页。

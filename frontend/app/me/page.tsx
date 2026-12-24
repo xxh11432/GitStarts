@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ArrowUpRight } from 'lucide-react';
 
+import IdentityBindings from '@/components/me/IdentityBindings';
 import AccountDangerZone from '@/components/me/AccountDangerZone';
 import ProfileEditor from '@/components/me/ProfileEditor';
 import RecommendationList from '@/components/me/RecommendationList';
@@ -223,6 +224,7 @@ export default async function MePage() {
         </section>
       </div>
 
+      <IdentityBindings />
       <AccountDangerZone />
     </div>
   );

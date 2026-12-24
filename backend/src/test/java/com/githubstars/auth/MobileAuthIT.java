@@ -1,6 +1,12 @@
 package com.githubstars.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.githubstars.security.IdentityProtection;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +56,33 @@ class MobileAuthIT {
         }
     }
 
+    private static HttpServer oauth;
+    private static final AtomicReference<String> GITHUB_ID = new AtomicReference<>("7001");
+
+    @DynamicPropertySource
+    static void localOAuth(DynamicPropertyRegistry registry) throws Exception {
+        oauth = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        oauth.createContext("/", exchange -> {
+            var mapper = new ObjectMapper();
+            byte[] body = exchange.getRequestURI().getPath().equals("/token")
+                    ? mapper.writeValueAsBytes(Map.of("access_token", UUID.randomUUID().toString(),
+                            "token_type", "bearer", "scope", "read:user"))
+                    : mapper.writeValueAsBytes(Map.of("id", GITHUB_ID.get(), "login", "test-user",
+                            "name", "test", "email", "shared@example.invalid"));
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (var stream = exchange.getResponseBody()) { stream.write(body); }
+        });
+        oauth.start();
+        String host = "http://127.0.0.1:" + oauth.getAddress().getPort();
+        String prefix = "spring.security.oauth2.client.provider.github.";
+        registry.add(prefix + "authorization-uri", () -> host + "/authorize");
+        registry.add(prefix + "token-uri", () -> host + "/token");
+        registry.add(prefix + "user-info-uri", () -> host + "/user");
+    }
+
+    @AfterAll static void release() { if (oauth != null) oauth.stop(0); }
+
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired StringRedisTemplate redis;
@@ -96,6 +129,24 @@ class MobileAuthIT {
                 assertTrue(response.headers().firstValue("cache-control").orElse("").contains("no-store"));
             }
             return response.body().isBlank() ? json.createObjectNode() : json.readTree(response.body());
+        }
+
+        String redirect(String path) throws Exception {
+            var target = URI.create("http://127.0.0.1:" + port + "/api" + path);
+            var res = http.send(HttpRequest.newBuilder(target).GET().build(), HttpResponse.BodyHandlers.discarding());
+            assertEquals(302, res.statusCode());
+            return res.headers().firstValue("Location").orElseThrow();
+        }
+
+        long github(String id) throws Exception {
+            GITHUB_ID.set(id);
+            String authorize = redirect("/oauth2/authorization/github");
+            String state = java.util.Arrays.stream(URI.create(authorize).getRawQuery().split("&"))
+                    .filter(s -> s.startsWith("state=")).findFirst().orElseThrow();
+            String next = redirect("/auth/github/callback?" + state + "&code=" + tokens.opaque());
+            assertFalse(next.contains("error"));
+            csrf();
+            return request("/auth/me", null, 200).get("id").asLong();
         }
 
         void csrf() throws Exception { csrf = request("/auth/csrf", null, 200).get("token").asText(); }
@@ -338,6 +389,53 @@ class MobileAuthIT {
         browser.request("/auth/wechat/exchange", input, 400);
         verify(wechat, times(1)).exchange(anyString());
         browser.request("/auth/me", null, 401);
+    }
+
+    @Test void githubWebBindingsPreserveOwnerAndDataOnBothMobileChannels() throws Exception {
+        Browser web = new Browser(), other = new Browser(), app = new Browser();
+        long owner = web.github("7001");
+        assertNotEquals(owner, other.github("7002"));
+        assertTrue(web.request("/account/identities", null, 200).get("recent").asBoolean());
+        db.update("INSERT INTO repositories(id,full_name,name,owner) VALUES (71,'demo/notes','notes','demo')");
+        db.update("INSERT INTO favorites(user_id,repo_id,full_name) VALUES (?,71,'demo/notes')", owner);
+        db.update("INSERT INTO conversations(user_id,mode,title) VALUES (?,'chat','demo')", owner);
+        db.update("INSERT INTO usage_daily(user_id,day,chat_count) VALUES (?,CURRENT_DATE,3)", owner);
+        String phone = number(70);
+        var sent = web.request("/account/phone/send", Map.of("phoneE164", phone), 202);
+        web.request("/account/phone/bind", Map.of("challengeId", sent.get("challengeId").asText(),
+                "code", last.get()), 204);
+        resetCooldown(phone);
+        app.csrf();
+        app.request("/auth/phone/verify", app.challenge(phone), 200);
+        assertEquals(owner, app.request("/auth/me", null, 200).get("id").asLong());
+        assertTrue(app.request("/favorites/status?fullName=demo%2Fnotes", null, 200).get("favorited").asBoolean());
+        assertEquals(1, app.request("/conversations", null, 200).get("total").asInt());
+        assertEquals(web.request("/quota", null, 200), app.request("/quota", null, 200));
+        resetCooldown(phone);
+        sent = other.request("/account/phone/send", Map.of("phoneE164", phone), 202);
+        other.request("/account/phone/bind", Map.of("challengeId", sent.get("challengeId").asText(),
+                "code", last.get()), 409);
+
+        Browser mobile = new Browser();
+        mobile.csrf();
+        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
+        var transfer = web.request("/account/wechat/pair/start", Map.of(), 200);
+        var input = Map.of("pairingCode", transfer.get("pairingCode").asText());
+        var start = mobile.request("/auth/wechat/pair/start", input, 200);
+        mobile.request("/auth/wechat/pair/start", input, 400);
+        var grant = Map.of("code", tokens.opaque(), "state", start.get("state").asText());
+        mobile.request("/auth/wechat/exchange", grant, 400);
+        var proof = mobile.request("/auth/wechat/pair/exchange", grant, 200);
+        mobile.request("/auth/me", null, 401);
+        var confirm = Map.of("pairingCode", proof.get("pairingCode").asText());
+        other.request("/account/wechat/pair/confirm", confirm, 400);
+        web.request("/account/wechat/pair/confirm", confirm, 204);
+        web.request("/account/wechat/pair/confirm", confirm, 400);
+        mobile.request("/auth/wechat/exchange",
+                Map.of("code", tokens.opaque(), "state", startWechat(mobile, false)), 200);
+        assertEquals(owner, mobile.request("/auth/me", null, 200).get("id").asLong());
+        assertEquals(3, web.request("/account/identities", null, 200).get("providers").size());
+        assertEquals(1, other.request("/account/identities", null, 200).get("providers").size());
     }
 
     @Test void failuresKeepCooldownAndLeaveNoUsableChallenge() {

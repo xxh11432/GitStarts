@@ -15,14 +15,15 @@ public record AuthScope(Long userId, String sessionId) {
     }
 
     public static AuthScope bind(BusinessPrincipal principal, HttpServletRequest request) {
+        if (principal == null || !recent(request)) throw AuthFailure.authenticate();
+        return new AuthScope(principal.getUserId(), request.getSession(false).getId());
+    }
+
+    public static boolean recent(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
-        if (principal == null || session == null
-                || !(session.getAttribute(VERIFIED_AT) instanceof Long verified)) {
-            throw AuthFailure.authenticate();
-        }
+        if (session == null || !(session.getAttribute(VERIFIED_AT) instanceof Long verified)) return false;
         long age = System.currentTimeMillis() - verified;
-        if (age < 0 || age > RECENT_MILLIS) throw AuthFailure.authenticate();
-        return new AuthScope(principal.getUserId(), session.getId());
+        return age >= 0 && age <= RECENT_MILLIS;
     }
 
     public String purpose() { return userId == null ? "login" : "bind"; }

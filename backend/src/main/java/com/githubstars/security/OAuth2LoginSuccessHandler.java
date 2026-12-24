@@ -33,12 +33,10 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
         String next = "/";
         HttpSession session = request.getSession(true);
         session.setAttribute(AuthScope.VERIFIED_AT, System.currentTimeMillis());
-        if (session != null) {
-            Object stored = session.getAttribute(NEXT_ATTRIBUTE);
-            session.removeAttribute(NEXT_ATTRIBUTE);
-            if (stored instanceof String value) {
-                next = SafeRedirect.normalize(value);
-            }
+        Object stored = session.getAttribute(NEXT_ATTRIBUTE);
+        session.removeAttribute(NEXT_ATTRIBUTE);
+        if (stored instanceof String value) {
+            next = SafeRedirect.normalize(value);
         }
         response.sendRedirect(frontendUrl + next);
     }
