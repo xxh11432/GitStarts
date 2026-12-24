@@ -1,0 +1,35 @@
+# 移动登录和网页绑定契约
+
+客户端只访问同一个 HTTPS 网关。先 GET /api/auth/csrf 取 token，保留 XSRF-TOKEN 和 GS_SESSION，以下 POST 使用 JSON、原 Cookie 和 X-XSRF-TOKEN。登录前的匿名会话也必须保留。成功登录或注册后服务端轮换会话并清除旧 CSRF，客户端重新取令牌，GET /api/auth/me 确认用户。所有身份响应禁用缓存。
+
+## 手机号
+
+| POST 路径 | 输入 | 结果 |
+| --- | --- | --- |
+| /api/auth/phone/send | phoneE164 | 202，challengeId、expiresIn、retryAfter，时间均为秒 |
+| /api/auth/phone/verify | challengeId、字符串 code | 200，status 为 authenticated 或 registration_required。后者带 registrationTicket，尚未登录 |
+| /api/auth/phone/register | registrationTicket | 仅用户明确确认后调用，201，status 为 authenticated |
+| /api/account/phone/send | phoneE164 | 近期验证的登录会话，202，字段与登录发码相同 |
+| /api/account/phone/bind | challengeId、字符串 code | 仅限原会话、原账号，204 |
+
+使用 E.164 格式，也接受中国大陆 11 位本地手机号。腾讯云 SMS 2021-01-11 SendSms 每次仅发送一条，签名及模板由服务端提供，参数顺序为 6 位验证码、有效分钟数。仅在返回对应号码且逐条状态为 Ok 时激活挑战。明确失败或结果不确定都作废本次挑战，不自动重发，冷却期内继续限流。
+
+Redis Lua 原子执行限流、激活、验证与消费。有效期 5 分钟，每个号码 60 秒冷却，每小时号码 5 次、来源 20 次、设备会话 10 次，全站每分钟 100 次、每天 3000 次。来源按入口 Nginx 看到的对端地址计算，经过 CDN 时需先配置可信边缘地址还原。设备维度使用匿名会话，清空 Cookie 后仍受号码、来源和总量约束。错误 5 次作废。同一号码同用途重发成功后旧码失效。微信和手机注册票据不能互用。注册票据只在同一会话 5 分钟内一次有效，取消无需请求。
+
+## 错误与配置
+
+| HTTP | code | 客户端行为 |
+| --- | --- | --- |
+| 400 | invalid_input | 请求或校验信息无效，检查输入或重新获取 |
+| 401、403 | unauthorized、forbidden、recent_auth_required | 区分登录失效、请求校验和近期验证要求。绑定要求 10 分钟内验证过当前会话 |
+| 409 | identity_conflict、already_authenticated | 不覆盖、不合并，先核对当前账号 |
+| 429 | rate_limited | 等待 retryAfter 或 Retry-After，单位秒 |
+| 503 | sms_unavailable、auth_unavailable | 未配置、未送达或结果未知时提示手动重试，遵守剩余冷却 |
+
+生产只在 backend 注入 README 列出的 IDENTITY、TENCENTCLOUD 配置。必须先执行[身份迁移](android-identities.md)。短信 SDK 禁止调试及自动重试。不要把 provider 原始错误、挑战、票据、验证码、完整号码或用户内容写入日志。
+
+## 隔离测试
+
+在仓库根目录执行 `python deploy/test_mobile_auth.py`。需 Python 3.10+、MySQL 8、Redis 5+、JDK 17、Maven 在 PATH 中。脚本使用随机端口、本机回环地址、临时数据目录和运行时凭据，无需 .env。Java 通过随机 HTTP 端口跑 Spring Security、Spring Session、Redis 脚本和 MySQL，替换实际发送适配器。不会向运营商投递。另在 backend 内执行 `mvn package` 运行单测。
+
+尚未验证供应商签名、模板、短信投递、真实 GitHub OAuth 和公网代理。通过上述测试不等于真实渠道已配置。

@@ -84,6 +84,13 @@ github:
     release-refresh-daily: ${SYNC_RELEASE_REFRESH:2000}
 
 app:
+  sms:
+    secret-id: ${TENCENTCLOUD_SECRET_ID:}
+    secret-key: ${TENCENTCLOUD_SECRET_KEY:}
+    app-id: ${TENCENTCLOUD_SMS_SDK_APP_ID:}
+    sign-name: ${TENCENTCLOUD_SMS_SIGN_NAME:}
+    template-id: ${TENCENTCLOUD_SMS_TEMPLATE_ID:}
+    region: ${TENCENTCLOUD_SMS_REGION:}
   identity:
     lookup-key: ${IDENTITY_LOOKUP_KEY:}
     data-key: ${IDENTITY_DATA_KEY:}

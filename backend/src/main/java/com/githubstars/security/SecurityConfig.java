@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -60,6 +61,8 @@ public class SecurityConfig {
                         .requestMatchers("/health", "/error", "/repos/**", "/meta",
                                 "/auth/github/login", "/auth/github/callback", "/auth/csrf",
                                 "/oauth2/**", "/login/**", "/comparisons/share/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/auth/phone/send", "/auth/phone/verify",
+                                "/auth/phone/register").permitAll()
                         // 内部接口由 InternalTokenFilter 鉴权
                         .requestMatchers("/internal/**").permitAll()
                         .anyRequest().authenticated())

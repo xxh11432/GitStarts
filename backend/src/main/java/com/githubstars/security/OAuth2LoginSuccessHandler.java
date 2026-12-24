@@ -1,5 +1,6 @@
 package com.githubstars.security;
 
+import com.githubstars.auth.AuthScope;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -30,7 +31,8 @@ public class OAuth2LoginSuccessHandler implements AuthenticationSuccessHandler {
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
                                         Authentication authentication) throws IOException {
         String next = "/";
-        HttpSession session = request.getSession(false);
+        HttpSession session = request.getSession(true);
+        session.setAttribute(AuthScope.VERIFIED_AT, System.currentTimeMillis());
         if (session != null) {
             Object stored = session.getAttribute(NEXT_ATTRIBUTE);
             session.removeAttribute(NEXT_ATTRIBUTE);
