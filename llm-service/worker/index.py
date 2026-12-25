@@ -8,10 +8,18 @@ import structlog
 
 from app.clients.vector import ChunkPoint, VectorStore
 from app.core.config import Settings
-from worker.chunk import Chunk, chunk_markdown
+from app.services.intent_routing import docker_compose
+from worker.chunk import Chunk, chunk_markdown, summary_chunk
 from worker.embed import EmbeddingCache
+from worker.summarize import SUMMARY_LIMIT
 
 logger = structlog.get_logger("index")
+
+
+def summary_only(settings: Settings, repo: dict[str, Any]) -> bool:
+    return repo.get("poolType") in {
+        p.strip() for p in settings.catalog_summary_only_pools.split(",") if p.strip()
+    }
 
 
 def build_payload(
@@ -33,6 +41,13 @@ def build_payload(
         "license": repo.get("license"),
         "platform": repo.get("platform"),
         "stars": repo.get("stars"),
+        "pool_type": repo.get("poolType"),
+        "track": repo.get("track"),
+        "difficulty": repo.get("difficulty"),
+        "skill_kind": repo.get("skillKind"),
+        "has_docker_compose": docker_compose(repo),
+        "learn_score": repo.get("learnScore"),
+        "in_catalog": repo.get("inCatalog") is not False,
     }
 
 
@@ -87,13 +102,23 @@ async def index_readme(
     if not repo_id:
         raise ValueError("仓库缺少 repoId")
 
-    chunks = chunk_markdown(
-        content,
-        target_tokens=settings.index_chunk_target_tokens,
-        min_tokens=settings.index_chunk_min_tokens,
-        max_tokens=settings.index_chunk_max_tokens,
-        overlap_tokens=settings.index_chunk_overlap_tokens,
-    )
+    if repo.get("inCatalog") is False:
+        await vector_store.delete_repo(repo_id)
+        return 0
+    only_summary = summary_only(settings, repo)
+    if only_summary and chunk_type != "repo_summary":
+        return 0
+    if chunk_type == "repo_summary":
+        text = " ".join(content.split())[:SUMMARY_LIMIT]
+        chunks = [summary_chunk(text)] if text else []
+    else:
+        chunks = chunk_markdown(
+            content,
+            target_tokens=settings.index_chunk_target_tokens,
+            min_tokens=settings.index_chunk_min_tokens,
+            max_tokens=settings.index_chunk_max_tokens,
+            overlap_tokens=settings.index_chunk_overlap_tokens,
+        )
     if not chunks:
         await vector_store.delete_repo(repo_id, chunk_type=chunk_type)
         logger.info(
@@ -122,7 +147,8 @@ async def index_readme(
             chunk_type=chunk_type,
         )
         return 0
-    await vector_store.delete_repo(repo_id, chunk_type=chunk_type)
+    # A move to trending also retires any previous README and manifest points.
+    await vector_store.delete_repo(repo_id, chunk_type=None if only_summary else chunk_type)
     count = await vector_store.upsert_chunks(points)
     logger.info(
         "repo_indexed",
