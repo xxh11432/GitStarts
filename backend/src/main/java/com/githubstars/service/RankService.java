@@ -1,89 +1,102 @@
 package com.githubstars.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.githubstars.config.CatalogProperties;
+import com.githubstars.dto.RankOverview;
 import com.githubstars.dto.RepoResponse;
-import com.githubstars.entity.RepoTag;
 import com.githubstars.entity.Repository;
-import com.githubstars.entity.Tag;
-import com.githubstars.mapper.RepoTagMapper;
 import com.githubstars.mapper.RepositoryMapper;
-import com.githubstars.mapper.TagMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
-public class RankService {
+public record RankService(RepositoryMapper repositories, RepoAssembler assembler, CacheService cache,
+                          Categorizer categorizer, CatalogProperties catalog) {
+    private static final Duration TTL = Duration.ofMinutes(10);
 
-    private final RepositoryMapper repositoryMapper;
-    private final TagMapper tagMapper;
-    private final RepoTagMapper repoTagMapper;
-    private final RepoAssembler assembler;
-    private final CacheService cacheService;
-    private final Categorizer categorizer;
-
-    public RankService(RepositoryMapper repositoryMapper, TagMapper tagMapper, RepoTagMapper repoTagMapper,
-                       RepoAssembler assembler, CacheService cacheService, Categorizer categorizer) {
-        this.repositoryMapper = repositoryMapper;
-        this.tagMapper = tagMapper;
-        this.repoTagMapper = repoTagMapper;
-        this.assembler = assembler;
-        this.cacheService = cacheService;
-        this.categorizer = categorizer;
+    public List<RepoResponse> rank(String type, String language, String topic, int limit,
+                                   String pool, String track, Boolean inCatalog) {
+        String board = StringUtils.hasText(type) ? type : "total";
+        int max = switch (board) {
+            case "trending_weekly" -> 20;
+            case "trending_monthly" -> 30;
+            default -> 100;
+        };
+        int fallback = board.equals("trending_monthly") || board.startsWith("learn_") ? 30 : 20;
+        int size = limit <= 0 || limit > 100 ? fallback : Math.min(max, limit);
+        Boolean visible = catalog.visibility(inCatalog);
+        String key = cache.catalogKey("rank:" + Arrays.asList(visible, board, language, topic, pool, track, size));
+        return cache.get(key, new TypeReference<List<RepoResponse>>() {}).orElseGet(() -> {
+            String scope = "total".equals(board) && catalog.filterInCatalog() && !StringUtils.hasText(pool)
+                    ? "learnable" : pool;
+            var query = CatalogFilter.of(scope, track).query(visible);
+            query.eq(StringUtils.hasText(language), Repository::getLanguage, language);
+            CatalogFilter.matchTopic(query, topic, categorizer);
+            List<RepoResponse> rows = compute(board, query, size);
+            cache.set(key, rows, TTL);
+            return rows;
+        });
     }
 
-    public List<RepoResponse> rank(String type, String language, String topic, int limit) {
-        final int effectiveLimit = (limit <= 0 || limit > 100) ? 20 : limit;
-        String normalizedType = type == null || type.isBlank() ? "total" : type;
-        String key = "rank:" + normalizedType + ":" + (language == null ? "" : language) + ":"
-                + (topic == null ? "" : topic) + ":" + effectiveLimit;
-        return cacheService.get(key, new TypeReference<List<RepoResponse>>() {})
-                .orElseGet(() -> {
-                    List<RepoResponse> items = computeRank(normalizedType, language, topic, effectiveLimit);
-                    cacheService.set(key, items, Duration.ofMinutes(10));
-                    return items;
-                });
+    public RankOverview overview() {
+        String key = cache.catalogKey("rank:overview");
+        return cache.get(key, RankOverview.class).orElseGet(() -> {
+            boolean active = catalog.filterInCatalog();
+            RankOverview overview = new RankOverview(catalog.activeVersion(), repositories.snapshotDate(active),
+                    repositories.deltaMode(active), section("learn_agent", 6), section("learn_backend", 6),
+                    section("learn_fullstack", 6), section("skill_hot", 10), section("trending_weekly", 10),
+                    section("trending_monthly", 10));
+            cache.set(key, overview, TTL);
+            return overview;
+        });
     }
 
-    private List<RepoResponse> computeRank(String type, String language, String topic, int limit) {
-        LambdaQueryWrapper<Repository> wrapper = new LambdaQueryWrapper<>();
-        if (language != null && !language.isBlank()) {
-            wrapper.eq(Repository::getLanguage, language);
-        }
-        if (topic != null && !topic.isBlank()) {
-            List<Long> repoIds = repoIdsByTopic(topic);
-            if (repoIds.isEmpty()) {
-                return List.of();
+    private List<RepoResponse> section(String board, int size) {
+        return compute(board, CatalogFilter.of(null, null).query(catalog.visibility(null)), size);
+    }
+
+    private List<RepoResponse> compute(String board, LambdaQueryWrapper<Repository> query, int limit) {
+        boolean active = catalog.filterInCatalog();
+        switch (board) {
+            case "weekly", "monthly", "trending_weekly", "trending_monthly" -> {
+                boolean weekly = board.endsWith("weekly");
+                boolean trending = board.startsWith("trending_");
+                if (trending) {
+                    query.and(w -> w.eq(Repository::getPoolType, "trending").or().eq(Repository::getIsHotFeatured, true));
+                }
+                if (!active && !trending && repositories.snapshotDate(false) == null) {
+                    query.ge(Repository::getPushedAt, LocalDateTime.now().minusDays(weekly ? 7 : 30))
+                            .orderByDesc(Repository::getStars);
+                } else {
+                    // NULL deltas follow measured rows (including negative deltas). Rank pending rows by heat.
+                    String delta = weekly ? "star_delta_7d" : "star_delta_30d";
+                    query.last("ORDER BY " + delta + " DESC, IF(" + delta
+                            + " IS NULL, heat_score, NULL) DESC, velocity_score DESC, stars DESC, id DESC LIMIT " + limit);
+                    return fetch(query);
+                }
             }
-            wrapper.in(Repository::getId, repoIds);
+            case "learn_agent", "learn_backend", "learn_fullstack" -> {
+                query.eq(Repository::getPoolType, "learnable");
+                CatalogFilter.matchTrack(query, board.substring("learn_".length()));
+                query.orderByDesc(Repository::getLearnScore, Repository::getVelocityScore, Repository::getStars);
+            }
+            case "skill_hot" -> query.eq(Repository::getPoolType, "skill")
+                    .orderByDesc(Repository::getVelocityScore, Repository::getStars);
+            case "active" -> query.orderByDesc(Repository::getHeatScore, Repository::getStars);
+            case "new" -> query.ge(active, Repository::getCreatedAt, LocalDateTime.now().minusDays(90))
+                    .orderByDesc(Repository::getCreatedAt);
+            default -> query.orderByDesc(Repository::getStars);
         }
-        LocalDateTime now = LocalDateTime.now();
-        switch (type) {
-            case "weekly" -> wrapper.ge(Repository::getPushedAt, now.minusDays(7)).orderByDesc(Repository::getStars);
-            case "monthly" -> wrapper.ge(Repository::getPushedAt, now.minusDays(30)).orderByDesc(Repository::getStars);
-            case "active" -> wrapper.orderByDesc(Repository::getHeatScore).orderByDesc(Repository::getStars);
-            case "new" -> wrapper.orderByDesc(Repository::getCreatedAt);
-            default -> wrapper.orderByDesc(Repository::getStars);
-        }
-        Page<Repository> page = repositoryMapper.selectPage(new Page<>(1, limit), wrapper);
-        return page.getRecords().stream().map(assembler::toResponse).collect(Collectors.toList());
+        return fetch(query.orderByDesc(Repository::getId).last("LIMIT " + limit));
     }
 
-    private List<Long> repoIdsByTopic(String topic) {
-        Tag tag = tagMapper.selectOne(new LambdaQueryWrapper<Tag>()
-                .eq(Tag::getSlug, categorizer.slugify(topic))
-                .eq(Tag::getType, "topic"));
-        if (tag == null) {
-            return List.of();
-        }
-        return repoTagMapper.selectList(new LambdaQueryWrapper<RepoTag>().eq(RepoTag::getTagId, tag.getId()))
-                .stream()
-                .map(RepoTag::getRepoId)
-                .collect(Collectors.toList());
+    private List<RepoResponse> fetch(LambdaQueryWrapper<Repository> query) {
+        return repositories.selectList(query).stream().map(assembler::toResponse).toList();
     }
 }

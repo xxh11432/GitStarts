@@ -2,6 +2,7 @@ package com.githubstars.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.githubstars.config.CatalogProperties;
 import com.githubstars.dto.IndexRepoItem;
 import com.githubstars.dto.IndexRepoPage;
 import com.githubstars.dto.PendingDocItem;
@@ -36,46 +37,44 @@ public class DocumentService {
     private final RepositoryMapper repositoryMapper;
     private final RepoAssembler assembler;
 
+    private final CatalogProperties catalog;
+
     public DocumentService(RepoDocumentMapper documentMapper, RepositoryMapper repositoryMapper,
-                           RepoAssembler assembler) {
+                           RepoAssembler assembler, CatalogProperties catalog) {
+        this.catalog = catalog;
         this.documentMapper = documentMapper;
         this.repositoryMapper = repositoryMapper;
         this.assembler = assembler;
     }
 
-    public IndexRepoPage listIndexRepos(Long cursor, int limit) {
+    public IndexRepoPage listIndexRepos(Long cursor, int limit, String poolType, String track, Boolean inCatalog) {
         int pageSize = Math.min(Math.max(limit, 1), 500);
         long after = cursor == null ? 0L : cursor;
         List<Repository> repos = repositoryMapper.selectList(
-                new LambdaQueryWrapper<Repository>()
+                CatalogFilter.of(poolType, track).query(catalog.visibility(inCatalog))
                         .gt(Repository::getId, after)
                         .eq(Repository::getArchived, 0)
                         .eq(Repository::getDisabled, 0)
                         .orderByAsc(Repository::getId)
                         .last("LIMIT " + pageSize));
+        if (repos.isEmpty()) return new IndexRepoPage(List.of(), null);
+        Map<Long, String> etags = documentMapper.selectList(new LambdaQueryWrapper<RepoDocument>()
+                        .select(RepoDocument::getRepoId, RepoDocument::getEtag)
+                        .eq(RepoDocument::getKind, KIND_README)
+                        .in(RepoDocument::getRepoId, repos.stream().map(Repository::getId).toList()))
+                .stream().filter(document -> document.getEtag() != null)
+                .collect(Collectors.toMap(RepoDocument::getRepoId, RepoDocument::getEtag));
         List<IndexRepoItem> items = repos.stream()
                 .map(repo -> new IndexRepoItem(repo.getId(), repo.getFullName(), repo.getDefaultBranch(),
-                        repo.getPushedAt(), repo.getReadmeSha(), null, repo.getDocsIndexedAt(),
+                        repo.getPushedAt(), repo.getReadmeSha(), etags.get(repo.getId()), repo.getDocsIndexedAt(),
                         repo.getLanguage(), repo.getCategory(), repo.getLicense(), repo.getPlatform(),
                         repo.getStars(), repo.getForks(), repo.getLatestReleaseAt(),
-                        repo.getRepoSummary(), repo.getDescription()))
-                .toList();
-        if (!items.isEmpty()) {
-            Map<Long, String> etags = documentMapper.selectList(new LambdaQueryWrapper<RepoDocument>()
-                            .eq(RepoDocument::getKind, KIND_README)
-                            .in(RepoDocument::getRepoId, items.stream().map(IndexRepoItem::repoId).toList()))
-                    .stream()
-                    .filter(document -> document.getEtag() != null)
-                    .collect(Collectors.toMap(RepoDocument::getRepoId, RepoDocument::getEtag));
-            items = items.stream()
-                    .map(item -> new IndexRepoItem(item.repoId(), item.fullName(), item.defaultBranch(),
-                            item.pushedAt(), item.readmeSha(), etags.get(item.repoId()), item.docsIndexedAt(),
-                            item.language(), item.category(), item.license(), item.platform(), item.stars(),
-                            item.forks(), item.latestReleaseAt(), item.repoSummary(),
-                            item.description()))
-                    .toList();
-        }
-        Long nextCursor = items.isEmpty() ? null : items.get(items.size() - 1).repoId();
+                        repo.getRepoSummary(), repo.getDescription(), repo.getPoolType(), repo.getTrack(),
+                        assembler.parseTopics(repo.getTracks()), repo.getSkillKind(), repo.getDifficulty(),
+                        repo.getDeployMode(), repo.getLearnScore(), repo.getHasDockerCompose(),
+                        !Boolean.FALSE.equals(repo.getInCatalog()), repo.getStarDelta7d(), repo.getStarDelta30d(),
+                        repo.getDeltaSource(), repo.getCatalogVersion())).toList();
+        Long nextCursor = items.get(items.size() - 1).repoId();
         return new IndexRepoPage(items, nextCursor);
     }
 
@@ -89,6 +88,8 @@ public class DocumentService {
         List<RepoDocument> docs = documentMapper.selectList(
                 new LambdaQueryWrapper<RepoDocument>()
                         .eq(RepoDocument::getKind, KIND_README)
+                        .inSql(catalog.filterInCatalog(), RepoDocument::getRepoId,
+                                "SELECT id FROM repositories WHERE in_catalog=1")
                         .gt(RepoDocument::getRepoId, after)
                         .isNotNull(RepoDocument::getContent)
                         .ne(RepoDocument::getContent, "")
@@ -224,7 +225,8 @@ public class DocumentService {
             return List.of();
         }
         List<Repository> repos = repositoryMapper.selectList(
-                new LambdaQueryWrapper<Repository>().in(Repository::getFullName, unique));
+                new LambdaQueryWrapper<Repository>().eq(catalog.filterInCatalog(), Repository::getInCatalog, true)
+                        .in(Repository::getFullName, unique));
         Set<String> requested = Set.copyOf(unique);
         return repos.stream()
                 .filter(repo -> requested.contains(repo.getFullName()))

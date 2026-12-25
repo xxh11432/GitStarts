@@ -1,6 +1,7 @@
 package com.githubstars.controller;
 
-import com.githubstars.dto.OpsMetricsResponse;
+import com.githubstars.service.CatalogStatusService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.githubstars.dto.QuotaRefundRequest;
 import com.githubstars.entity.QuotaLedger;
 import com.githubstars.security.BusinessPrincipal;
@@ -33,9 +34,17 @@ public class OpsController {
     private final QuotaService quotaService;
     private final Set<String> allowedLogins;
 
+    private final CatalogStatusService catalog;
+
+    OpsController(OpsMetricsService metrics, QuotaService quota, String logins) {
+        this(metrics, quota, logins, null);
+    }
+
+    @Autowired
     public OpsController(OpsMetricsService opsMetricsService,
                          QuotaService quotaService,
-                         @Value("${app.ops.logins:}") String logins) {
+                         @Value("${app.ops.logins:}") String logins, CatalogStatusService catalog) {
+        this.catalog = catalog;
         this.opsMetricsService = opsMetricsService;
         this.quotaService = quotaService;
         this.allowedLogins = Arrays.stream(logins.split(","))
@@ -43,6 +52,12 @@ public class OpsController {
                 .filter(value -> !value.isEmpty())
                 .map(value -> value.toLowerCase(java.util.Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    @GetMapping("/ops/catalog/status")
+    public ResponseEntity<Object> catalogStatus(@AuthenticationPrincipal BusinessPrincipal principal) {
+        if (!allowed(principal)) return forbidden();
+        return ResponseEntity.ok(catalog.status());
     }
 
     @GetMapping("/ops/metrics")

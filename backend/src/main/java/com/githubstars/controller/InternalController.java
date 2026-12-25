@@ -24,6 +24,7 @@ import com.githubstars.dto.RepoResponse;
 import com.githubstars.dto.RepoSummaryUpdateRequest;
 import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.ComparisonService;
+import com.githubstars.service.CatalogFilter;
 import com.githubstars.service.ConversationService;
 import com.githubstars.service.DocumentService;
 import com.githubstars.service.IdeaService;
@@ -149,10 +150,21 @@ public class InternalController {
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String license,
             @RequestParam(required = false) String platform,
+            @RequestParam(required = false) String poolType,
+            @RequestParam(required = false) String track,
+            @RequestParam(required = false) Boolean inCatalog,
+            @RequestParam(required = false) String difficulty,
+            @RequestParam(required = false) String deployMode,
+            @RequestParam(required = false) String skillKind,
+            @RequestParam(required = false) Boolean hasDockerCompose,
+            @RequestParam(required = false) Integer minLearnScore,
+            @RequestParam(required = false) Integer maxStars,
             @RequestParam(required = false) Integer minStars,
             @RequestParam(defaultValue = "stars") String sort,
             @RequestParam(defaultValue = "10") int limit) {
-        return repoService.searchForAi(q, language, category, license, platform, minStars, sort, limit);
+        return repoService.searchForAi(q, language, category, license, platform,
+                new CatalogFilter(poolType, track, difficulty, deployMode, skillKind, hasDockerCompose,
+                        minLearnScore, minStars, maxStars), inCatalog, sort, limit);
     }
 
     /**
@@ -176,9 +188,13 @@ public class InternalController {
      * 索引 worker：按 id 游标分页取待索引仓库。
      */
     @GetMapping("/index/repos")
-    public IndexRepoPage indexRepos(@RequestParam(required = false) Long cursor,
-                                    @RequestParam(defaultValue = "100") int limit) {
-        return documentService.listIndexRepos(cursor, limit);
+    public IndexRepoPage indexRepos(
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) String poolType,
+            @RequestParam(required = false) String track,
+            @RequestParam(required = false) Boolean inCatalog,
+            @RequestParam(defaultValue = "100") int limit) {
+        return documentService.listIndexRepos(cursor, limit, poolType, track, inCatalog);
     }
 
     /**
@@ -255,10 +271,14 @@ public class InternalController {
      */
     @GetMapping("/repos/rank")
     public List<RepoResponse> rankRepos(
+            @RequestParam(required = false) String poolType,
+            @RequestParam(required = false) String track,
+            @RequestParam(required = false) Boolean inCatalog,
+            @RequestParam(required = false) String topic,
             @RequestParam(defaultValue = "total") String type,
             @RequestParam(required = false) String language,
             @RequestParam(defaultValue = "10") int limit) {
-        return rankService.rank(type, language, null, limit);
+        return rankService.rank(type, language, topic, limit, poolType, track, inCatalog);
     }
 
     /**
