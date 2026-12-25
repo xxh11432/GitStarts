@@ -9,6 +9,9 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface UserMapper extends BaseMapper<User> {
 
+    @Select("SELECT EXISTS(SELECT 1 FROM users WHERE id = #{userId})")
+    boolean existsById(@Param("userId") Long userId);
+
     @Select("SELECT id FROM users WHERE id = #{userId} FOR UPDATE")
     Long lockId(@Param("userId") Long userId);
 

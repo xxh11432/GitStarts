@@ -154,7 +154,8 @@ public class RepoService {
             wrapper.in(Repository::getId, repoIds);
         }
 
-        wrapper.orderBy(true, "asc".equalsIgnoreCase(order), sortColumn(sort));
+        // 同值按唯一主键稳定分页，同向排序可利用 InnoDB 二级索引隐含的主键顺序。
+        wrapper.orderBy(true, "asc".equalsIgnoreCase(order), sortColumn(sort), Repository::getId);
 
         Page<Repository> result = repositoryMapper.selectPage(new Page<>(page, size), wrapper);
         List<RepoResponse> items = result.getRecords().stream()

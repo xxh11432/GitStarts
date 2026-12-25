@@ -9,6 +9,7 @@ import com.githubstars.mapper.QuotaLedgerMapper;
 import com.githubstars.mapper.UsageDailyMapper;
 import com.githubstars.mapper.UserMapper;
 import com.githubstars.mapper.UserProfileMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AccountService {
 
+    public record AccountDeleted(Long userId) {}
+
+    private final ApplicationEventPublisher events;
     private final UserMapper userMapper;
     private final UserProfileMapper userProfileMapper;
     private final IdeaMapper ideaMapper;
@@ -31,7 +35,8 @@ public class AccountService {
                           IdeaMapper ideaMapper, UsageDailyMapper usageDailyMapper,
                           QuotaLedgerMapper quotaLedgerMapper,
                           FavoriteService favoriteService, ComparisonService comparisonService,
-                          ConversationService conversationService) {
+                          ConversationService conversationService, ApplicationEventPublisher events) {
+        this.events = events;
         this.userMapper = userMapper;
         this.userProfileMapper = userProfileMapper;
         this.ideaMapper = ideaMapper;
@@ -51,6 +56,8 @@ public class AccountService {
         userProfileMapper.delete(new LambdaQueryWrapper<UserProfile>().eq(UserProfile::getUserId, userId));
         usageDailyMapper.delete(new LambdaQueryWrapper<UsageDaily>().eq(UsageDaily::getUserId, userId));
         quotaLedgerMapper.deleteByUser(userId);
+        // fk_identity_user ON DELETE CASCADE 同步清除所有登录渠道的绑定。
         userMapper.deleteById(userId);
+        events.publishEvent(new AccountDeleted(userId));
     }
 }

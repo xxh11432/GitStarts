@@ -8,7 +8,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.security.IdentityProtection;
+import com.githubstars.service.AccountService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,8 +20,10 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -86,6 +90,9 @@ class MobileAuthIT {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired StringRedisTemplate redis;
+    @Autowired FindByIndexNameSessionRepository<?> sessions;
+    @Autowired AccountService accounts;
+    @Autowired TransactionTemplate transactions;
     @Autowired PhoneChallenges phone;
     @Autowired IdentityProtection protection;
     @Autowired AuthTokens tokens;
@@ -150,6 +157,14 @@ class MobileAuthIT {
         }
 
         void csrf() throws Exception { csrf = request("/auth/csrf", null, 200).get("token").asText(); }
+
+        void deleteAccount() throws Exception {
+            csrf();
+            var target = URI.create("http://127.0.0.1:" + port + "/api/account");
+            var request = HttpRequest.newBuilder(target).DELETE().header("X-XSRF-TOKEN", csrf)
+                    .timeout(Duration.ofSeconds(10)).build();
+            assertEquals(200, http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
 
         String session() {
             return cookies.getCookieStore().getCookies().stream()
@@ -436,6 +451,127 @@ class MobileAuthIT {
         assertEquals(owner, mobile.request("/auth/me", null, 200).get("id").asLong());
         assertEquals(3, web.request("/account/identities", null, 200).get("providers").size());
         assertEquals(1, other.request("/account/identities", null, 200).get("providers").size());
+    }
+
+    private long seedAccountData(long owner, long survivor) {
+        db.update("INSERT INTO repositories(id,full_name,name,owner) VALUES (81,'demo/delete','delete','demo')");
+        db.update("INSERT INTO favorites(user_id,repo_id,full_name) VALUES (?,81,'demo/delete'),(?,81,'demo/delete')",
+                owner, survivor);
+        db.update("INSERT INTO ideas(user_id,raw_text,structured) VALUES (?,'sample','{}')", owner);
+        db.update("INSERT INTO conversations(user_id,mode) VALUES (?,'chat')", owner);
+        long conversation = db.queryForObject("SELECT id FROM conversations WHERE user_id=?", Long.class, owner);
+        db.update("INSERT INTO messages(conversation_id,role,content) VALUES (?,'user','sample')", conversation);
+        db.update("INSERT INTO comparisons(user_id,repo_keys,schema_version,result,cache_key,share_token) "
+                + "VALUES (?,'demo/delete','v1','{}','sample','sample-share')", owner);
+        db.update("INSERT INTO user_profiles(user_id) VALUES (?)", owner);
+        db.update("INSERT INTO usage_daily(user_id,day,chat_count) VALUES (?,CURRENT_DATE,2)", owner);
+        db.update("INSERT INTO quota_ledger(idem_key,user_id,kind,day,state,created_at,updated_at) "
+                + "VALUES ('sample',?,'chat',CURRENT_DATE,'committed',NOW(),NOW())", owner);
+        return conversation;
+    }
+
+    private void assertOldSessionsRejected(List<String> originalCookies) throws Exception {
+        var client = HttpClient.newHttpClient();
+        for (String cookie : originalCookies) {
+            for (String path : List.of("/auth/me", "/favorites", "/conversations", "/comparisons",
+                    "/quota", "/internal/auth/session")) {
+                var target = URI.create("http://127.0.0.1:" + port + "/api" + path);
+                var request = HttpRequest.newBuilder(target).header("Cookie", "GS_SESSION=" + cookie)
+                        .timeout(Duration.ofSeconds(10)).build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                assertEquals(401, response.statusCode(), path);
+                assertTrue(response.headers().firstValue("X-User-Id").isEmpty());
+                var body = json.readTree(response.body());
+                assertEquals("unauthorized", body.path("code").asText());
+                assertFalse(body.has("nickname") || body.has("userId") || body.has("quota"));
+            }
+        }
+    }
+
+    @Test void deletingOnMobileRevokesBothChannelsAndCleansOnlyThatAccount() throws Exception {
+        Browser app = new Browser(), web = new Browser(), other = new Browser();
+        long owner = web.github("8001");
+        long survivor = other.github("8002"); // Same synthetic GitHub login, different business user.
+        assertNotEquals(owner, survivor);
+        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
+        web.request("/account/wechat/bind", Map.of("state", startWechat(web, true), "code", tokens.opaque()), 204);
+        app.csrf();
+        app.request("/auth/wechat/exchange", Map.of("state", startWechat(app, false), "code", tokens.opaque()), 200);
+        assertEquals(owner, app.request("/auth/me", null, 200).get("id").asLong());
+        assertEquals(owner, web.request("/internal/auth/session", null, 200).get("userId").asLong());
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM user_identities WHERE user_id=?", Integer.class, owner));
+        long conversation = seedAccountData(owner, survivor);
+        var publicClient = new Browser();
+        publicClient.request("/comparisons/share/sample-share", null, 200);
+
+        String index = BusinessPrincipal.sessionName(owner);
+        var existing = sessions.findByPrincipalName(index);
+        assertEquals(2, existing.size());
+        var originalCookies = List.of(app.session(), web.session());
+        app.deleteAccount();
+        // Check proactive server-side revocation before either device can trigger the fallback.
+        assertTrue(sessions.findByPrincipalName(index).isEmpty());
+        for (String id : existing.keySet()) assertTrue(sessions.findById(id) == null);
+        assertOldSessionsRejected(originalCookies);
+        for (String table : List.of("user_identities", "favorites", "ideas", "conversations",
+                "comparisons", "user_profiles", "usage_daily", "quota_ledger")) {
+            assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE user_id=?",
+                    Integer.class, owner), table);
+        }
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, owner));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM messages WHERE conversation_id=?", Integer.class, conversation));
+        publicClient.request("/comparisons/share/sample-share", null, 404);
+        assertEquals(survivor, other.request("/auth/me", null, 200).get("id").asLong());
+        assertEquals(survivor, other.request("/internal/auth/session", null, 200).get("userId").asLong());
+        assertEquals(1, other.request("/favorites", null, 200).get("total").asInt());
+        other.request("/quota", null, 200);
+    }
+
+    @Test void rolledBackDeletionPreservesIdentityAndSession() throws Exception {
+        var web = new Browser();
+        long owner = web.github("8004");
+        transactions.executeWithoutResult(status -> {
+            accounts.delete(owner);
+            assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, owner));
+            status.setRollbackOnly();
+        });
+        assertEquals(1, sessions.findByPrincipalName(BusinessPrincipal.sessionName(owner)).size());
+        assertEquals(owner, web.request("/auth/me", null, 200).get("id").asLong());
+        assertEquals(1, web.request("/account/identities", null, 200).get("providers").size());
+    }
+
+    @Test void missingUserInvalidatesSurvivingSessionsEvenWithoutDeletionEvent() throws Exception {
+        Browser first = new Browser(), second = new Browser();
+        long owner = first.github("8003");
+        assertEquals(owner, second.github("8003"));
+        db.update("DELETE FROM users WHERE id=?", owner);
+        String index = BusinessPrincipal.sessionName(owner);
+        assertEquals(2, sessions.findByPrincipalName(index).size());
+        first.request("/internal/auth/session", null, 401);
+        assertEquals(1, sessions.findByPrincipalName(index).size());
+        second.request("/auth/me", null, 401);
+        assertTrue(sessions.findByPrincipalName(index).isEmpty());
+    }
+
+    @Test void tiedRepositoriesAcrossPagesKeepExactOrderOnMysql() throws Exception {
+        for (int id : List.of(107, 103, 105, 102, 101, 106, 104)) {
+            db.update("INSERT INTO repositories(id,full_name,name,owner,category,stars,forks,heat_score,pushed_at,created_at) "
+                    + "VALUES (?,?,?,'page','tie',5,3,7,NULL,'2025-01-01')", id, "page/r" + id, "r" + id);
+        }
+        var guest = new Browser();
+        for (String sort : List.of("stars", "forks", "pushedAt", "pushed", "created", "active", "heat")) {
+            for (String order : List.of("asc", "desc")) {
+                var ids = new ArrayList<Integer>();
+                for (int page = 1; page <= 3; page++) {
+                    var response = guest.request("/repos?category=tie&size=3&page=" + page
+                            + "&sort=" + sort + "&order=" + order, null, 200);
+                    assertEquals(7, response.path("total").asInt());
+                    response.path("items").forEach(repo -> ids.add(repo.path("id").asInt()));
+                }
+                assertEquals(order.equals("asc") ? List.of(101, 102, 103, 104, 105, 106, 107)
+                        : List.of(107, 106, 105, 104, 103, 102, 101), ids, sort + " " + order);
+            }
+        }
     }
 
     @Test void failuresKeepCooldownAndLeaveNoUsableChallenge() {

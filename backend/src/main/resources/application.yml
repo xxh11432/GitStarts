@@ -38,6 +38,7 @@ spring:
     timeout: ${SESSION_TTL:7d}
     redis:
       namespace: githubstars:session
+      repository-type: indexed
   security:
     oauth2:
       client:

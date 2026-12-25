@@ -43,7 +43,7 @@ public class OAuth2UserPrincipal implements OAuth2User, BusinessPrincipal, Seria
 
     @Override
     public String getName() {
-        return login == null ? String.valueOf(userId) : login;
+        return BusinessPrincipal.sessionName(userId);
     }
 
     public Long getUserId() {

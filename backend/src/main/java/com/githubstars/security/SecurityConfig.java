@@ -1,6 +1,7 @@
 package com.githubstars.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.githubstars.mapper.UserMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -46,7 +47,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, UserMapper users) throws Exception {
         SimpleUrlAuthenticationFailureHandler failureHandler =
                 new SimpleUrlAuthenticationFailureHandler(frontendUrl + "/login?error=oauth");
 
@@ -88,6 +89,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                         .sessionFixation(fixation -> fixation.changeSessionId()))
+                .addFilterBefore(new AccountSessionFilter(users, objectMapper), CsrfFilter.class)
                 .addFilterBefore(new InternalTokenFilter(internalToken, objectMapper),
                         AnonymousAuthenticationFilter.class)
                 .addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);

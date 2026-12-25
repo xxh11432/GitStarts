@@ -17,6 +17,6 @@ public record MobilePrincipal(Long userId, String nickname, String avatarUrl)
     @Override public Long getUserId() { return userId; }
     @Override public String getNickname() { return nickname; }
     @Override public String getAvatarUrl() { return avatarUrl; }
-    @Override public String getName() { return "user:" + userId; }
+    @Override public String getName() { return BusinessPrincipal.sessionName(userId); }
     @Override public String toString() { return "MobilePrincipal"; }
 }
