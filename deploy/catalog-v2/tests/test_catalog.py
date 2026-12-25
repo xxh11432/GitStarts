@@ -307,6 +307,95 @@ class Rules(unittest.TestCase):
         raw["files"].extend(["frontend", "backend"])
         self.assertEqual("fullstack", group(rules.classify(raw, DAY)[0]))
 
+    def test_archived_agent_and_generic_bot(self):
+        for text in (
+            "# Archived reference",
+            "This project is no longer maintained",
+            "This repository has been archived",
+            "It is not maintained.",
+        ):
+            raw = fixture(readme=text + "\n" + "demo " * 100)
+            self.assertIsNone(rules.classify(raw, DAY)[0])
+        for desc in (
+            "Cross-platform chatbot framework",
+            "Library for Ollama",
+            "Generic bot framework",
+        ):
+            raw = fixture(description=desc, topics=["chatbot", "ollama"])
+            self.assertIsNone(rules.classify(raw, DAY)[0])
+        raw = fixture(description="LLM chatbot framework with MCP tools", topics=[])
+        self.assertEqual("agent", group(rules.classify(raw, DAY)[0]))
+
+    def test_service_evidence(self):
+        for desc in (
+            "Cross-platform keyring interface",
+            "Utility library for login",
+            "Access library",
+            "Third party login library",
+            "Client bindings for Redis",
+            "Triton backend for ONNX",
+            "Model adapter module",
+            "Django push messaging extension",
+            "Rails push notifications",
+            "WASM frontend framework",
+        ):
+            with self.subTest(desc=desc):
+                raw = fixture(sources=["backend"], topics=["backend"], description=desc)
+                self.assertIsNone(rules.classify(raw, DAY)[0])
+        raw = fixture(
+            description="Utilities",
+            sources=["backend"],
+            topics=["spring-boot"],
+            files=["pom.xml"],
+        )
+        self.assertIsNone(rules.classify(raw, DAY)[0])
+        raw["description"] = "Inventory"
+        self.assertIsNone(rules.classify(raw, DAY)[0])
+        for signal in (
+            "server",
+            "cmd",
+            "api",
+            "src/main",
+            "Dockerfile",
+            "compose.yaml",
+        ):
+            item = dict(raw, files=["pom.xml", signal])
+            self.assertEqual("backend", group(rules.classify(item, DAY)[0]), signal)
+        raw["description"] = "A standalone REST API"
+        self.assertEqual("backend", group(rules.classify(raw, DAY)[0]))
+
+    def test_separate_backend_and_lite_template(self):
+        raw = fixture(
+            sources=["fullstack"],
+            topics=["fullstack"],
+            files=["package.json", "app"],
+            description="Full-stack ecommerce site",
+        )
+        for text in ("配套后端代码仓库地址", "The backend is in a separate repository"):
+            self.assertIsNone(rules.classify(dict(raw, readme=text), DAY)[0])
+        raw["description"] = "Lite Next.js SaaS starter"
+        self.assertIsNone(rules.classify(raw, DAY)[0])
+        raw["files"].append("prisma")
+        self.assertEqual("fullstack", group(rules.classify(raw, DAY)[0]))
+
+    def test_backend_prefers_combined_evidence(self):
+        strong = fixture(
+            sources=["backend"],
+            topics=[],
+            description="REST API",
+            stars=100,
+            files=["server", "go.mod", "Dockerfile"],
+        )
+        weak = fixture(
+            sources=["backend"],
+            topics=[],
+            description="Admin platform",
+            full_name="alice/dashboard",
+            files=["go.mod", "tests"],
+        )
+        rows, _ = select([weak, strong], DAY, {"backend": 1})
+        self.assertEqual(strong["full_name"], rows[0]["full_name"])
+
     def test_cross_query_evidence(self):
         raw = fixture(sources=["skill"], description="An AI agent with tool calling")
         self.assertEqual("agent", group(rules.classify(raw, DAY)[0]))
@@ -413,6 +502,7 @@ class Rules(unittest.TestCase):
         for age, score in [(30, 15), (90, 12), (180, 8), (365, 4), (366, 0)]:
             self.assertEqual(85 + score, rules.learn_score(dict(r, inactive_days=age)))
         weak = fixture(
+            full_name="alice/rag",
             files=["go.mod"],
             readme="",
             readme_bytes=0,

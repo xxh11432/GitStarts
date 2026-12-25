@@ -22,6 +22,7 @@ from .rules import (
     learn_reject,
     listing,
     slugify,
+    service_evidence,
 )
 
 QUOTAS = {"agent": 850, "backend": 750, "fullstack": 800, "skill": 400, "trending": 200}
@@ -71,6 +72,53 @@ def select(candidates, day, quotas=QUOTAS):
                 )
             )
             return r["full_name"] in CURATED, direct, r["learn_score"], r["stars"]
+        if key == "fullstack":
+            files = {f.lower() for f in r["files"]}
+            paired = bool(
+                files
+                & {
+                    "client",
+                    "frontend",
+                    "web",
+                    "ui",
+                    "app",
+                    "pages",
+                    "apps",
+                    "components",
+                    "views",
+                    "templates",
+                    "public",
+                    "webapp",
+                }
+            )
+            paired = paired and bool(
+                files
+                & {
+                    "backend",
+                    "server",
+                    "api",
+                    "db",
+                    "prisma",
+                    "supabase",
+                    "database",
+                    "drizzle",
+                    "migrations",
+                    "go.mod",
+                    "pom.xml",
+                    "manage.py",
+                    "composer.json",
+                }
+            )
+            return r["full_name"] in CURATED, paired, r["learn_score"], r["stars"]
+        if key == "backend":
+            # Prefer corroborated deployment or server evidence over a single
+            # broad search term, even when the library has more stars.
+            return (
+                r["full_name"] in CURATED,
+                service_evidence(r),
+                r["learn_score"],
+                r["stars"],
+            )
         return r["full_name"] in CURATED, r["learn_score"], r["stars"]
 
     for key, bucket in buckets.items():

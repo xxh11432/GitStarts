@@ -293,6 +293,8 @@ def _skill_kind(r):
 
 def agent_project(r):
     desc = r["description"]
+    if re.search(EXCLUDE["retired_readme"], r.get("readme", "")[:2000], re.I):
+        return False
     title = r["full_name"].split("/")[-1] + " " + desc
     if re.search(
         r"\b(?:discord bot|vector embeddings?|telegram bot|speech synthesis|"
@@ -315,24 +317,85 @@ def agent_project(r):
         re.I,
     ):
         return False
-    return bool(
-        re.search(
-            r"agents?\b|agentic|(?:\b|graph)rag\b|langchain|langgraph|chatgpt|chatbot|ollama|"
-            r"tool[- ]?calling|function[- ]?calling|harness|AI assistant|AI workflow|"
-            r"deep research|智能体|知识库|工具调用|助手|检索增强|工作流",
-            title,
+    # Chat transport and model-provider names alone are weak evidence.
+    workflow = (
+        r"agents?\b|agentic|(?:\b|graph)rag\b|langgraph|tool[- ]?calling|"
+        r"function[- ]?calling|harness|AI assistant|AI workflow|MCP server|"
+        r"deep research|智能体|知识库|工具调用|助手|检索增强|工作流"
+    )
+    if re.search(r"chat[- ]?bot (?:framework|platform)|bot framework", title, re.I):
+        return bool(re.search(r"\b(?:LLM|RAG|MCP|GPT|LangChain)\b|大模型", desc, re.I))
+    # Raw evidence has the README. Validation of emitted rows can only
+    # recheck their persisted fields, since the README stays in the cache.
+    if (
+        not re.search(workflow, title, re.I)
+        and "readme" in r
+        and not re.search(
+            workflow + r"|\b(?:MCP|LLM|GPT|LangChain|RAG|Codex|Ollama|Claude)\b|大模型",
+            r["readme"] + " " + desc,
             re.I,
         )
+    ):
+        return False
+    return bool(
+        re.search(workflow, title, re.I)
         or words(
-            "rag|agentic|ai-agents?|langchain|langgraph|agent-framework|agentic-rag|graphrag|"
-            "chatbot|ai-assistant|retrieval-augmented-generation|tool-calling",
+            "rag|agentic|ai-agents?|langgraph|agent-framework|agentic-rag|graphrag|"
+            "ai-assistant|retrieval-augmented-generation|tool-calling|mcp-server",
             " ".join(topics(r["topics"])),
+        )
+    )
+
+
+SERVICE_FILES = {
+    "server",
+    "cmd",
+    "api",
+    "main.go",
+    "manage.py",
+    "backend",
+    "server.py",
+    "server.js",
+    "server.ts",
+    "routes",
+    "src/main",
+}
+SERVICE_DESC = (
+    r"\b(?:servers?|services?|microservices?|gateway|back[- ]?end|restful|"
+    r"rest[- ]api|api server|grpc|cms|admin|platform|web app|dashboard|proxy|"
+    r"web framework|api framework|management system)\b|后端|服务|管理系统|平台|网关"
+)
+
+
+def service_evidence(r):
+    files = {x.lower() for x in r["files"]}
+    return sum(
+        (
+            bool(files & SERVICE_FILES),
+            bool(r["has_docker_compose"] or r["has_dockerfile"]),
+            bool(re.search(SERVICE_DESC, r["description"], re.I)),
         )
     )
 
 
 def backend_project(r):
     desc = r["description"]
+    if re.search(
+        r"\b(?:portfolio|frontend|front-end|game mod|jdbc driver|client-side)\b|"
+        r"keyring|keychain (?:interface|access)|Triton backend|backend for (?:the )?ONNX|"
+        r"(?:Django|Rails).{0,60}(?:push notifications|messaging extension)|"
+        r"push notifications.{0,50}(?:Django|Rails)|third.party login|登录开源组件|"
+        r"WebAssembly framework|WASM frontend|client bindings|adapter module|"
+        r"access library|login library|utility library",
+        desc,
+        re.I,
+    ) or set(r["topics"]) & {
+        "frontend-framework",
+        "client-library",
+        "api-client",
+        "cryptography-library",
+    }:
+        return False
     if re.search(
         r"static (?:scanner|analysis|analyzer)|cryptographic framework|"
         r"schema generation|protocol buffers compiler|auto-generate openapi|"
@@ -353,33 +416,7 @@ def backend_project(r):
         re.I,
     ) and not re.search(r"\b(?:API server|standalone server)\b", desc, re.I):
         return False
-    files = {x.lower() for x in r["files"]}
-    return bool(
-        files
-        & {
-            "server",
-            "cmd",
-            "api",
-            "main.go",
-            "app",
-            "manage.py",
-            "backend",
-            "server.py",
-            "main.py",
-            "server.js",
-            "server.ts",
-            "routes",
-        }
-        or (r["has_docker_compose"] and r["has_dockerfile"])
-        or re.search(
-            r"server|service|backend|back-end|framework|platform|gateway|microservice|"
-            r"restful|rest[- ]api|web app|dashboard|management|proxy|starter|"
-            r"fastapi|django|spring[- ]?boot|nestjs|expressjs|flask|gin-gonic|"
-            r"后端|服务|管理|平台|系统|框架|网关",
-            " ".join([desc, *r["topics"]]),
-            re.I,
-        )
-    )
+    return service_evidence(r) > 0
 
 
 def learn_reject(r, track):
@@ -435,6 +472,8 @@ def learn_reject(r, track):
             "full[- ]?stack|saas|mern|全栈|前后端|后台管理",
             desc + " " + " ".join(r["topics"]),
         )
+        if re.search(EXCLUDE["external_backend"], r.get("readme", ""), re.I):
+            return "separate_backend"
         if "sdk" in r["topics"] and not (f & {"frontend", "client", "web"}):
             return "no_fullstack_evidence"
         # Require both sides of the app. A Next config or a root Compose
@@ -485,6 +524,13 @@ def learn_reject(r, track):
             "api|auth|backend|server|postgresql|mysql|mongodb|firebase|supabase|prisma|数据库|后端|服务端",
             text,
         )
+        if (
+            re.search(
+                r"\b(?:lite|lightweight|minimal|starter|template)\b|轻量版", desc, re.I
+            )
+            and not server
+        ):
+            return "no_server_logic"
         app = words(
             "web app|platform|dashboard|cms|management|blog|collaboration|管理|平台|博客|商城|系统",
             desc,
