@@ -119,6 +119,15 @@ public class SyncService {
         this.syncExecutor = syncExecutor;
     }
 
+    public void runCatalogJob(Runnable job) {
+        if (!tryLock("catalog")) return;
+        try {
+            job.run();
+        } finally {
+            unlock("catalog");
+        }
+    }
+
     public long countRepos() {
         Long count = repositoryMapper.selectCount(null);
         return count == null ? 0 : count;
@@ -136,7 +145,17 @@ public class SyncService {
      * 回填历史仓库的活跃度评分（启动时执行，公式见 ActivityScore）。
      */
     public int backfillHeatScores() {
-        int updated = repositoryMapper.backfillHeatScores();
+        long cursor = 0;
+        int updated = 0;
+        while (true) {
+            List<Repository> batch = repositoryMapper.selectList(new LambdaQueryWrapper<Repository>()
+                    .select(Repository::getId).gt(Repository::getId, cursor)
+                    .orderByAsc(Repository::getId).last("LIMIT 100"));
+            if (batch.isEmpty()) break;
+            long end = batch.get(batch.size() - 1).getId();
+            updated += repositoryMapper.backfillHeatScores(cursor, end);
+            cursor = end;
+        }
         if (updated > 0) {
             log.info("活跃度评分回填完成，更新 {} 个仓库", updated);
         }
@@ -386,7 +405,7 @@ public class SyncService {
         return new Upsert(repo.getId(), false);
     }
 
-    private Repository mapRepo(JsonNode item) {
+    Repository mapRepo(JsonNode item) {
         Repository repo = new Repository();
         repo.setFullName(item.path("full_name").asText(null));
         repo.setName(item.path("name").asText(null));
@@ -407,6 +426,9 @@ public class SyncService {
         repo.setDefaultBranch(item.path("default_branch").asText(null));
         repo.setPushedAt(parseDate(item.path("pushed_at")));
         repo.setCreatedAt(parseDate(item.path("created_at")));
+        repo.setIsFork(item.path("fork").asBoolean());
+        repo.setIsTemplate(item.path("is_template").asBoolean());
+        repo.setSizeKb(item.path("size").asInt());
         repo.setArchived(item.path("archived").asBoolean(false) ? 1 : 0);
         repo.setDisabled(item.path("disabled").asBoolean(false) ? 1 : 0);
         repo.setCategory(categorizer.categorize(repo.getDescription(), repo.getTopics(), repo.getLanguage()));
@@ -521,7 +543,7 @@ public class SyncService {
         return updated;
     }
 
-    private LocalDateTime parseDate(JsonNode node) {
+    static LocalDateTime parseDate(JsonNode node) {
         if (node == null || node.isNull()) {
             return null;
         }

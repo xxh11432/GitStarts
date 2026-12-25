@@ -1,6 +1,8 @@
 package com.githubstars.controller;
 
 import com.githubstars.dto.PageResult;
+import com.githubstars.dto.RankOverview;
+import com.githubstars.service.CatalogFilter;
 import com.githubstars.dto.ReadmeSummary;
 import com.githubstars.dto.RepoResponse;
 import com.githubstars.service.RankService;
@@ -33,11 +35,22 @@ public class RepoController {
             @RequestParam(required = false) String topic,
             @RequestParam(required = false) String platform,
             @RequestParam(required = false) String license,
+            @RequestParam(required = false) String pool,
+            @RequestParam(required = false) String track,
+            @RequestParam(required = false) String difficulty,
+            @RequestParam(required = false) String deployMode,
+            @RequestParam(required = false) String skillKind,
+            @RequestParam(required = false) Boolean hasDockerCompose,
+            @RequestParam(required = false) Integer minLearnScore,
+            @RequestParam(required = false) Integer minStars,
+            @RequestParam(required = false) Integer maxStars,
             @RequestParam(defaultValue = "stars") String sort,
             @RequestParam(defaultValue = "desc") String order,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return repoService.listRepos(q, category, language, topic, platform, license, sort, order, page, size);
+        return repoService.listRepos(q, category, language, topic, platform, license, sort, order, page, size,
+                new CatalogFilter(pool, track, difficulty, deployMode, skillKind, hasDockerCompose,
+                        minLearnScore, minStars, maxStars));
     }
 
     @GetMapping("/rank")
@@ -45,8 +58,15 @@ public class RepoController {
             @RequestParam(defaultValue = "total") String type,
             @RequestParam(required = false) String language,
             @RequestParam(required = false) String topic,
-            @RequestParam(defaultValue = "20") int limit) {
-        return rankService.rank(type, language, topic, limit);
+            @RequestParam(required = false) String pool,
+            @RequestParam(required = false) String track,
+            @RequestParam(defaultValue = "0") int limit) {
+        return rankService.rank(type, language, topic, limit, pool, track, null);
+    }
+
+    @GetMapping("/rank/overview")
+    public RankOverview overview() {
+        return rankService.overview();
     }
 
     @GetMapping("/similar/{*fullName}")

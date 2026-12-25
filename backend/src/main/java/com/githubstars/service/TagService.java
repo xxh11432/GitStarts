@@ -8,6 +8,7 @@ import com.githubstars.entity.Repository;
 import com.githubstars.entity.Tag;
 import com.githubstars.mapper.RepoTagMapper;
 import com.githubstars.mapper.TagMapper;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -36,7 +37,7 @@ public class TagService {
             linkTag(repo, repo.getCategory(), "category");
         }
         for (String topic : parseTopics(repo.getTopics())) {
-            linkTag(repo, topic, "topic");
+            linkTag(repo, categorizer.normalizeTopic(topic), "topic");
         }
     }
 
@@ -58,15 +59,27 @@ public class TagService {
         }
     }
 
+    private Tag find(String type, String slug) {
+        return tagMapper.selectOne(new LambdaQueryWrapper<Tag>()
+                .eq(Tag::getType, type).eq(Tag::getSlug, slug));
+    }
+
     private void linkTag(Repository repo, String name, String type) {
-        String slug = categorizer.slugify(name);
-        Tag tag = tagMapper.selectOne(new LambdaQueryWrapper<Tag>().eq(Tag::getSlug, slug));
+        String slug = "language".equals(type) ? categorizer.slugifyLanguage(name) : categorizer.slugify(name);
+        Tag tag = find(type, slug);
         if (tag == null) {
             tag = new Tag();
             tag.setName(name);
             tag.setSlug(slug);
             tag.setType(type);
-            tagMapper.insert(tag);
+            try {
+                tagMapper.insert(tag);
+            } catch (DuplicateKeyException collision) {
+                tag = find(type, slug);
+                // During migration the old global unique key may block the second type.
+                // Keep the canonical topic in repositories.topics, never link the wrong tag.
+                if (tag == null) return;
+            }
         }
         Long count = repoTagMapper.selectCount(new LambdaQueryWrapper<RepoTag>()
                 .eq(RepoTag::getRepoId, repo.getId())

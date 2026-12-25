@@ -98,6 +98,13 @@ github:
     release-refresh-daily: ${SYNC_RELEASE_REFRESH:2000}
 
 app:
+  catalog:
+    filter-in-catalog: ${CATALOG_FILTER_IN_CATALOG:false}
+    cache-prefix: ${CATALOG_CACHE_PREFIX:v1}
+    active-version: ${CATALOG_ACTIVE_VERSION:1}
+    sync-mode: ${CATALOG_SYNC_MODE:v1}
+    snapshot-enabled: ${CATALOG_SNAPSHOT_ENABLED:false}
+    qdrant-collection: ${QDRANT_COLLECTION:repo_chunks}
   email-from: ${SMTP_FROM:}
   mobile-github:
     client-id: ${MOBILE_GITHUB_CLIENT_ID:}
