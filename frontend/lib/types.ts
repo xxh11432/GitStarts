@@ -9,6 +9,13 @@ export interface MetaResponse {
   languages: FacetItem[];
   topics: FacetItem[];
   platforms: FacetItem[];
+  pools?: FacetItem[];
+  tracks?: FacetItem[];
+  difficulties?: FacetItem[];
+  deployModes?: FacetItem[];
+  skillKinds?: FacetItem[];
+  catalogVersion?: number;
+  snapshotDate?: string;
 }
 
 export interface Repo {
@@ -34,6 +41,41 @@ export interface Repo {
   defaultBranch?: string;
   pushedAt?: string;
   createdAt?: string;
+  poolType?: 'learnable' | 'skill' | 'trending';
+  track?: 'agent' | 'backend' | 'fullstack';
+  tracks?: string[];
+  skillKind?: 'skill_pack' | 'single_skill' | 'mcp_server' | 'coding_harness';
+  difficulty?: 'beginner' | 'intermediate' | 'advanced';
+  deployMode?: 'docker-compose' | 'docker' | 'local-dev' | 'local-cli' | 'hybrid';
+  learnScore?: number;
+  isHotFeatured?: boolean;
+  sizeKb?: number;
+  localSignals?: {
+    hasDockerCompose?: boolean;
+    hasDockerfile?: boolean;
+    hasEnvExample?: boolean;
+    hasManifest?: boolean;
+    hasTests?: boolean;
+    hasReadmeSetup?: boolean;
+  };
+  starDelta7d?: number;
+  starDelta30d?: number;
+  deltaSource?: 'snapshot' | 'estimated' | 'pending';
+  velocityScore?: number;
+  inCatalog?: boolean;
+  legacyNote?: string;
+}
+
+export interface RankOverview {
+  catalogVersion: number;
+  snapshotDate?: string;
+  deltaMode: 'snapshot' | 'estimated' | 'pending';
+  learnAgent: Repo[];
+  learnBackend: Repo[];
+  learnFullstack: Repo[];
+  hotSkills: Repo[];
+  trendingWeekly: Repo[];
+  trendingMonthly: Repo[];
 }
 
 export interface ReadmeSummary {

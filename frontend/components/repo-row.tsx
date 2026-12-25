@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 
+import RepoBadges from '@/components/repo-badges';
 import { platformLabel } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
 
@@ -16,7 +17,7 @@ function formatDate(value?: string): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
 }
 
-export default function RepoRow({ repo, index }: { repo: Repo; index?: string }) {
+export default function RepoRow({ repo, index, monthly }: { repo: Repo; index?: string; monthly?: boolean }) {
   const platform = platformLabel(repo.platform);
   const updatedAt = formatDate(repo.pushedAt);
 
@@ -51,6 +52,7 @@ export default function RepoRow({ repo, index }: { repo: Repo; index?: string })
           </p>
         ) : null}
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
+          <RepoBadges repo={repo} monthly={monthly} />
           {platform ? <span className="rounded-full border border-border px-1.5 py-0.5">{platform}</span> : null}
           {repo.category ? <span className="rounded-full border border-border px-1.5 py-0.5">{repo.category}</span> : null}
           {updatedAt ? <span>更新于 {updatedAt}</span> : null}

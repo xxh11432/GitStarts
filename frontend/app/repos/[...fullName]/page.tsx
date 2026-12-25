@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowUpRight, ExternalLink } from 'lucide-react';
 import FavoriteButton from '@/components/FavoriteButton';
 import GithubMark from '@/components/github-mark';
 import EmptyState from '@/components/empty-state';
+import RepoBadges from '@/components/repo-badges';
 import RepoRow from '@/components/repo-row';
 import {
   Breadcrumb,
@@ -16,7 +17,7 @@ import {
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { fetchFavoriteStatus, fetchMe, fetchRepo, fetchRepoSummary, fetchSimilarRepos } from '@/lib/api';
-import { platformLabel } from '@/lib/labels';
+import { platformLabel, POOL_LABELS, TRACK_LABELS } from '@/lib/labels';
 import type { ReadmeSummary, Repo } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -65,8 +66,15 @@ export default async function RepoDetailPage({ params }: PageProps) {
         </BreadcrumbList>
       </Breadcrumb>
 
+      {repo.inCatalog === false ? (
+        <p className="rounded-xl border border-border bg-muted px-4 py-3 text-sm text-muted-foreground">
+          历史收录 · {repo.legacyNote || '该项目已移出当前目录，仓库信息可能过时。你仍可管理收藏和备注。'}
+        </p>
+      ) : null}
+
       <section className="flex flex-col gap-5 border-b border-border pb-6">
         <div className="flex flex-wrap items-center gap-1.5">
+          <RepoBadges repo={repo} />
           {platform ? <Tag>{platform}</Tag> : null}
           {repo.category ? <Tag>{repo.category}</Tag> : null}
           {repo.license ? <Tag>{repo.license}</Tag> : null}
@@ -145,6 +153,8 @@ export default async function RepoDetailPage({ params }: PageProps) {
             </div>
           </section>
 
+          {repo.localSignals ? <SetupChecklist signals={repo.localSignals} /> : null}
+
           {repo.topics.length > 0 ? (
             <section className="flex flex-col gap-3">
               <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
@@ -203,6 +213,8 @@ export default async function RepoDetailPage({ params }: PageProps) {
               <Fact label="Open issues" value={repo.openIssues} />
             </dl>
             <dl className="flex flex-col gap-2.5 border-t border-border px-4 py-4 text-xs">
+              {repo.poolType && POOL_LABELS[repo.poolType] ? <MetaRow label="项目类型" value={POOL_LABELS[repo.poolType]} /> : null}
+              {repo.track && TRACK_LABELS[repo.track] ? <MetaRow label="学习方向" value={TRACK_LABELS[repo.track]} /> : null}
               {repo.language ? <MetaRow label="语言" value={repo.language} /> : null}
               {repo.license ? <MetaRow label="许可" value={repo.license} /> : null}
               {platform ? <MetaRow label="平台" value={platform} /> : null}
@@ -213,6 +225,34 @@ export default async function RepoDetailPage({ params }: PageProps) {
         </aside>
       </div>
     </div>
+  );
+}
+
+const SETUP_SIGNALS = [
+  ['hasDockerCompose', 'Docker Compose'],
+  ['hasDockerfile', 'Dockerfile'],
+  ['hasEnvExample', '.env.example 等环境示例'],
+  ['hasManifest', '依赖清单'],
+  ['hasTests', '测试用例'],
+  ['hasReadmeSetup', 'README 运行说明'],
+] as const;
+
+function SetupChecklist({ signals }: { signals: NonNullable<Repo['localSignals']> }) {
+  return (
+    <section className="rounded-xl border border-border bg-card p-4">
+      <h2 className="text-sm font-medium text-foreground">本地运行准备清单</h2>
+      <p className="mt-1 text-xs text-muted-foreground">以下为自动检测结果，具体依赖和启动命令请查看 README。</p>
+      <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+        {SETUP_SIGNALS.map(([key, label]) => (
+          <div key={key} className="flex justify-between gap-2 border-t border-border pt-2">
+            <dt>{label}</dt>
+            <dd className={signals[key] ? 'text-primary' : 'text-muted-foreground'}>
+              {signals[key] == null ? '未知' : signals[key] ? '已检测到' : '未检测到'}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
