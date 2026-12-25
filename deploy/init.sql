@@ -336,6 +336,12 @@ CALL gs_add_index('messages', 'uk_conv_dedup',
 SET @gs_previous_lock_wait = @@SESSION.lock_wait_timeout;
 SET SESSION lock_wait_timeout = 5;
 
+CALL gs_add_column('repositories', 'description_zh',
+    'ALTER TABLE repositories ADD COLUMN description_zh VARCHAR(1000) NULL COMMENT ''仓库简介中文版（原文保留在 description）'', ALGORITHM=INSTANT');
+CALL gs_add_column('repositories', 'description_zh_hash',
+    'ALTER TABLE repositories ADD COLUMN description_zh_hash CHAR(64) NULL COMMENT ''SHA-256(trim(description))，防重复翻译'', ALGORITHM=INSTANT');
+CALL gs_add_column('repositories', 'description_zh_at',
+    'ALTER TABLE repositories ADD COLUMN description_zh_at DATETIME NULL COMMENT ''中文简介生成或同步时间'', ALGORITHM=INSTANT');
 CALL gs_add_column('repositories', 'pool_type',
     'ALTER TABLE repositories ADD COLUMN pool_type VARCHAR(16) NOT NULL DEFAULT ''learnable'', ALGORITHM=INSTANT');
 CALL gs_add_column('repositories', 'track',
@@ -443,6 +449,11 @@ CREATE TABLE IF NOT EXISTS repo_catalog_stage (
     collected_at DATETIME NOT NULL,
     KEY idx_ver_pool (catalog_version, pool_type, audit_status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CALL gs_add_column('repo_catalog_stage', 'description_zh',
+    'ALTER TABLE repo_catalog_stage ADD COLUMN description_zh VARCHAR(1000) NULL COMMENT ''仓库简介中文版（原文保留在 description）'', ALGORITHM=INSTANT');
+CALL gs_add_column('repo_catalog_stage', 'description_zh_hash',
+    'ALTER TABLE repo_catalog_stage ADD COLUMN description_zh_hash CHAR(64) NULL COMMENT ''SHA-256(trim(description))，防重复翻译'', ALGORITHM=INSTANT');
 
 SET SESSION lock_wait_timeout = @gs_previous_lock_wait;
 

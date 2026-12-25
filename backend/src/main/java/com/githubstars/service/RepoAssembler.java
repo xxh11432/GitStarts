@@ -26,6 +26,7 @@ public class RepoAssembler {
                 repo.getName(),
                 repo.getOwner(),
                 repo.getDescription(),
+                repo.getDescriptionZh(),
                 repo.getHomepage(),
                 repo.getLanguage(),
                 repo.getLicense(),

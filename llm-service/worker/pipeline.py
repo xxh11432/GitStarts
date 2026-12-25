@@ -13,6 +13,7 @@ from app.clients.vector import VectorStore
 from app.core.config import Settings
 from app.services.intent_routing import docker_compose
 from worker.chunk import estimate_tokens
+from worker.description_translate import DescriptionTranslator
 from worker.embed import EmbeddingCache
 from worker.fetch_docs import GithubFetchError, ReadmeFetcher
 from worker.index import index_readme, index_visible, summary_only
@@ -109,6 +110,9 @@ async def run_index_pass(
         if full and saved_cursor:
             logger.info("index_full_resumed", cursor=cursor)
         logger.info("index_pass_started", full=full, cursor=cursor)
+        descriptions = (
+            DescriptionTranslator(settings) if settings.description_translate_enabled else None
+        )
         stopped = False
 
         while not stopped:
@@ -116,6 +120,13 @@ async def run_index_pass(
             items = page.get("items") or []
             if not items:
                 break
+
+            # Process stale descriptions even for unchanged READMEs and summary-only pools.
+            if descriptions is not None:
+                remaining = (
+                    settings.index_max_repos - stats.processed if settings.index_max_repos else None
+                )
+                await descriptions.backfill(items[:remaining], backend)
 
             for item in items:
                 if settings.index_max_repos and stats.processed >= settings.index_max_repos:

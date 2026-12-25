@@ -83,6 +83,21 @@ BEGIN
         r.synced_at=NOW()
     WHERE s.catalog_version=2 AND s.audit_status='approved';
 
+    -- Check the final source after the preceding UPDATE. A staged translation wins
+    -- only for that source. Otherwise retain a valid worker backfill or fall back.
+    UPDATE repositories r JOIN repo_catalog_stage s ON s.full_name=r.full_name
+    SET r.description_zh=s.description_zh, r.description_zh_hash=s.description_zh_hash,
+        r.description_zh_at=UTC_TIMESTAMP()
+    WHERE s.catalog_version=2 AND s.audit_status='approved'
+      AND NULLIF(TRIM(s.description_zh),'') IS NOT NULL
+      AND s.description_zh_hash=SHA2(REGEXP_REPLACE(r.description,'^[[:space:]]+|[[:space:]]+$',''),256);
+
+    UPDATE repositories
+    SET description_zh=NULL, description_zh_hash=NULL, description_zh_at=NULL
+    WHERE catalog_version=2 AND in_catalog=1
+      AND (NULLIF(TRIM(description_zh),'') IS NULL OR description IS NULL OR description_zh_hash IS NULL
+           OR description_zh_hash<>SHA2(REGEXP_REPLACE(description,'^[[:space:]]+|[[:space:]]+$',''),256));
+
     IF (SELECT COUNT(*) FROM repositories WHERE in_catalog=1)<>3000 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Unexpected active count';
     END IF;

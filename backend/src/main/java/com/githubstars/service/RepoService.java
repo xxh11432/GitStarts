@@ -138,7 +138,8 @@ public class RepoService {
             String like = q.trim();
             wrapper.and(w -> w.like(Repository::getFullName, like)
                     .or().like(Repository::getName, like)
-                    .or().like(Repository::getDescription, like));
+                    .or().like(Repository::getDescription, like)
+                    .or().like(Repository::getDescriptionZh, like));
         }
         if (category != null && !category.isBlank()) {
             wrapper.eq(Repository::getCategory, category);
@@ -252,6 +253,7 @@ public class RepoService {
         if (q == null || q.isBlank() || (catalog.filterInCatalog() && Boolean.FALSE.equals(visible))) {
             if (q != null && !q.isBlank()) {
                 query.and(w -> w.like(Repository::getFullName, q).or().like(Repository::getDescription, q)
+                        .or().like(Repository::getDescriptionZh, q)
                         .or().like(Repository::getTopics, q));
             }
             query.orderByDesc(sortColumn(sort), Repository::getId).last("LIMIT " + effectiveLimit);

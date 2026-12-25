@@ -5,6 +5,7 @@ export const CHAT_STREAM_PATH = '/ai/chat/stream';
 export interface ChatRepo {
   fullName: string;
   description?: string;
+  descriptionZh?: string;
   language?: string;
   license?: string;
   stars?: number;

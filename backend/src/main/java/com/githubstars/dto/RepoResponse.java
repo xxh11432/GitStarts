@@ -11,6 +11,7 @@ public record RepoResponse(
         String name,
         String owner,
         String description,
+        String descriptionZh,
         String homepage,
         String language,
         String license,

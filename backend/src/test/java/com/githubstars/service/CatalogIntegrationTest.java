@@ -101,6 +101,9 @@ class CatalogIntegrationTest {
         shadow.setDeployMode("local-cli");
         shadow.setLearnScore(70);
         shadow.setHasDockerCompose(false);
+        shadow.setDescription("A CLI");
+        shadow.setDescriptionZh("命令行工具");
+        shadow.setDescriptionZhHash(Descriptions.hash("A CLI"));
         var rows = List.of(overlap, shadow);
         when(mapper.selectList(any())).thenReturn(rows);
         when(mapper.selectBatchIds(anyList())).thenReturn(rows);
@@ -120,7 +123,8 @@ class CatalogIntegrationTest {
         var indexed = json.valueToTree(index.items().get(1));
         var translated = json.valueToTree(backfill.items().get(1));
         for (String field : List.of("poolType", "track", "tracks", "skillKind", "difficulty",
-                "deployMode", "learnScore", "hasDockerCompose", "inCatalog", "catalogVersion")) {
+                "deployMode", "learnScore", "hasDockerCompose", "inCatalog", "catalogVersion",
+                "description", "descriptionZh", "descriptionZhHash")) {
             assertThat(translated.hasNonNull(field)).as(field).isTrue();
             assertThat(translated.get(field)).as(field).isEqualTo(indexed.get(field));
         }

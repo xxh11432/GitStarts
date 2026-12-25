@@ -3,7 +3,7 @@ import { Clock, GitFork, Star } from 'lucide-react';
 
 import RepoBadges from '@/components/repo-badges';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { languageColor } from '@/lib/labels';
+import { languageColor, repoDescription } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
@@ -106,7 +106,7 @@ export default function RankRow({
               : 'mt-1 line-clamp-2 text-[12.5px] leading-relaxed',
           )}
         >
-          {repo.description || '暂无描述'}
+          {repoDescription(repo) || '暂无描述'}
         </p>
 
         <div

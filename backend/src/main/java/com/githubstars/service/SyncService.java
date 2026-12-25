@@ -374,18 +374,27 @@ public class SyncService {
         return time.toLocalDate().toString();
     }
 
-    private boolean updateRepoStats(Repository repo) {
+    boolean updateRepoStats(Repository repo) {
         try {
             JsonNode node = githubClient.getRepository(repo.getOwner(), repo.getName());
-            repo.setStars(node.path("stargazers_count").asInt(repo.getStars()));
-            repo.setForks(node.path("forks_count").asInt(repo.getForks()));
-            repo.setWatchers(node.path("watchers_count").asInt(repo.getWatchers()));
-            repo.setOpenIssues(node.path("open_issues_count").asInt(repo.getOpenIssues()));
-            repo.setPushedAt(parseDate(node.path("pushed_at")));
-            repo.setArchived(node.path("archived").asBoolean(false) ? 1 : 0);
-            repo.setHeatScore(ActivityScore.score(repo.getStars(), repo.getPushedAt()));
-            repo.setSyncedAt(LocalDateTime.now());
-            repositoryMapper.updateById(repo);
+            // Write a patch so a concurrent worker translation is never overwritten by the old row.
+            Repository patch = new Repository();
+            patch.setId(repo.getId());
+            patch.setStars(node.path("stargazers_count").asInt(repo.getStars()));
+            patch.setForks(node.path("forks_count").asInt(repo.getForks()));
+            patch.setWatchers(node.path("watchers_count").asInt(repo.getWatchers()));
+            patch.setOpenIssues(node.path("open_issues_count").asInt(repo.getOpenIssues()));
+            patch.setPushedAt(parseDate(node.path("pushed_at")));
+            patch.setArchived(node.path("archived").asBoolean(false) ? 1 : 0);
+            patch.setHeatScore(ActivityScore.score(patch.getStars(), patch.getPushedAt()));
+            patch.setSyncedAt(LocalDateTime.now());
+            if (node.has("description")) {
+                patch.setDescription(node.path("description").asText(null));
+                Descriptions.copyChinese(patch);
+                repositoryMapper.update(patch, Descriptions.syncUpdate(repo, patch));
+            } else {
+                repositoryMapper.updateById(patch);
+            }
             return true;
         } catch (Exception e) {
             log.warn("更新仓库 {} 失败：{}", repo.getFullName(), e.getMessage());
@@ -401,7 +410,7 @@ public class SyncService {
             return new Upsert(repo.getId(), true);
         }
         repo.setId(existing.getId());
-        repositoryMapper.updateById(repo);
+        repositoryMapper.update(repo, Descriptions.syncUpdate(existing, repo));
         return new Upsert(repo.getId(), false);
     }
 
@@ -411,6 +420,7 @@ public class SyncService {
         repo.setName(item.path("name").asText(null));
         repo.setOwner(item.path("owner").path("login").asText(null));
         repo.setDescription(item.path("description").asText(null));
+        Descriptions.copyChinese(repo);
         repo.setHomepage(item.path("homepage").asText(null));
         repo.setLanguage(item.path("language").asText(null));
         JsonNode license = item.path("license");

@@ -24,6 +24,7 @@ export interface Repo {
   name: string;
   owner: string;
   description?: string;
+  descriptionZh?: string;
   homepage?: string;
   language?: string;
   license?: string;

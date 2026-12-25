@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { platformLabel } from '@/lib/labels';
+import { platformLabel, repoDescription } from '@/lib/labels';
 import type { ChatRepo } from '@/lib/chat';
 
 function formatCount(value?: number): string {
@@ -12,6 +12,7 @@ function formatCount(value?: number): string {
 export default function RepoMiniCard({ repo }: { repo: ChatRepo }) {
   const platform = repo.platform && repo.platform !== 'other' ? platformLabel(repo.platform) : undefined;
   const isWebSupplement = repo.source === 'web' || repo.indexed === false;
+  const description = repoDescription(repo);
   return (
     <article className="rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary/40">
       <div className="flex items-baseline justify-between gap-2">
@@ -38,9 +39,9 @@ export default function RepoMiniCard({ repo }: { repo: ChatRepo }) {
           </span>
         ) : null}
       </div>
-      {repo.description ? (
+      {description ? (
         <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-          {repo.description}
+          {description}
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap gap-1">

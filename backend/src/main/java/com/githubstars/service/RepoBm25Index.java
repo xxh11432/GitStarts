@@ -139,7 +139,8 @@ public class RepoBm25Index {
         List<Repository> repos = repositoryMapper.selectList(
                 new LambdaQueryWrapper<Repository>()
                         .select(Repository::getId, Repository::getFullName, Repository::getName,
-                                Repository::getDescription, Repository::getTopics, Repository::getLanguage,
+                                Repository::getDescription, Repository::getDescriptionZh,
+                                Repository::getTopics, Repository::getLanguage,
                                 Repository::getPlatform, Repository::getCategory, Repository::getLicense,
                                 Repository::getStars, Repository::getPoolType, Repository::getTrack,
                                 Repository::getTracks, Repository::getDifficulty, Repository::getDeployMode,
@@ -158,6 +159,9 @@ public class RepoBm25Index {
             length += addTokens(tf, repo.getName(), NAME_WEIGHT);
             length += addTokens(tf, repo.getTopics(), TOPIC_WEIGHT);
             length += addTokens(tf, repo.getDescription(), 1);
+            if (repo.getDescriptionZh() != null && !repo.getDescriptionZh().equals(repo.getDescription())) {
+                length += addTokens(tf, repo.getDescriptionZh(), 1);
+            }
             if (length == 0) {
                 continue;
             }

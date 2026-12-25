@@ -78,6 +78,19 @@ BEGIN
         r.in_catalog=b.in_catalog,
         r.catalog_version=b.catalog_version,
         r.exclude_reason=b.exclude_reason;
+
+    -- A snapshot created before this additive migration has no translation columns.
+    IF (SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='repositories_backup_v1'
+          AND COLUMN_NAME IN ('description_zh','description_zh_hash','description_zh_at'))=3 THEN
+        UPDATE repositories r JOIN repositories_backup_v1 b ON b.id=r.id
+        SET r.description_zh=b.description_zh,
+            r.description_zh_hash=b.description_zh_hash,
+            r.description_zh_at=b.description_zh_at;
+    ELSE
+        UPDATE repositories r JOIN repositories_backup_v1 b ON b.id=r.id
+        SET r.description_zh=NULL, r.description_zh_hash=NULL, r.description_zh_at=NULL;
+    END IF;
     UPDATE catalog_batches SET status='rolled_back', rolled_back_at=NOW() WHERE catalog_version=2;
     COMMIT;
 END$$

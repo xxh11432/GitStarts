@@ -23,6 +23,7 @@ public record IndexRepoItem(
         LocalDateTime latestReleaseAt,
         String repoSummary,
         String description,
+        String descriptionZh, String descriptionZhHash,
         List<String> topics, Integer sizeKb, Boolean archived,
         String poolType, String track, List<String> tracks, String skillKind, String difficulty,
         String deployMode, Integer learnScore, Boolean hasDockerCompose, Boolean inCatalog,

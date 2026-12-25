@@ -28,6 +28,7 @@ TOOL_CONTENT_MAX_CHARS = 4000
 _REPO_REF_FIELDS = (
     "fullName",
     "description",
+    "descriptionZh",
     "language",
     "license",
     "stars",

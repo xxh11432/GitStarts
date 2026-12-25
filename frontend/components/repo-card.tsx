@@ -12,7 +12,7 @@ import {
 import RepoBadges from '@/components/repo-badges';
 import RepoBookmarkButton from '@/components/repo-bookmark';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { languageColor, platformLabel } from '@/lib/labels';
+import { languageColor, platformLabel, repoDescription } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
@@ -103,7 +103,7 @@ export default function RepoCard({
             </span>
           </div>
           <p className="mt-1.5 line-clamp-2 min-h-[2.4em] text-[12px] leading-relaxed text-muted-foreground">
-            {repo.description || '暂无描述'}
+            {repoDescription(repo) || '暂无描述'}
           </p>
         </div>
       </div>

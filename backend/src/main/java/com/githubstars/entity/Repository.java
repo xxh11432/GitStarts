@@ -17,6 +17,9 @@ public class Repository {
     private String name;
     private String owner;
     private String description;
+    private String descriptionZh;
+    private String descriptionZhHash;
+    private LocalDateTime descriptionZhAt;
     private String homepage;
     private String language;
     private String license;
@@ -111,6 +114,13 @@ public class Repository {
     public void setDescription(String description) {
         this.description = description;
     }
+
+    public String getDescriptionZh() { return descriptionZh; }
+    public void setDescriptionZh(String value) { descriptionZh = value; }
+    public String getDescriptionZhHash() { return descriptionZhHash; }
+    public void setDescriptionZhHash(String value) { descriptionZhHash = value; }
+    public LocalDateTime getDescriptionZhAt() { return descriptionZhAt; }
+    public void setDescriptionZhAt(LocalDateTime value) { descriptionZhAt = value; }
 
     public String getHomepage() {
         return homepage;

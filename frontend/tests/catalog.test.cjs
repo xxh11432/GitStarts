@@ -5,6 +5,21 @@ const { createElement } = require('react');
 const load = require('./load-ts');
 
 const labels = load('lib/labels');
+
+test('repository descriptions prefer trimmed Chinese and show distinct originals only', () => {
+  for (const [description, descriptionZh, main, original] of [
+    ['  A CLI  ', '  命令行工具 ', '命令行工具', 'A CLI'],
+    [' 原文 ', '原文', '原文', ''],
+    [' English ', '  ', 'English', ''],
+    ['English', undefined, 'English', ''],
+    ['  ', ' 中文 ', '中文', ''],
+    [undefined, undefined, '', ''],
+  ]) {
+    const repo = { description, descriptionZh };
+    assert.equal(labels.repoDescription(repo), main);
+    assert.equal(labels.originalDescription(repo), original);
+  }
+});
 const { activeFilterCount, hasCatalog, readRepoFilters, repoQuery, reposHref } = load('lib/repo-query');
 const { fetchRank, fetchRankOverview, fetchRepos } = load('lib/api');
 const RepoBadges = load('components/repo-badges').default;

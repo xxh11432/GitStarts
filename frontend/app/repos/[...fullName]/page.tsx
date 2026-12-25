@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { fetchFavoriteStatus, fetchMe, fetchRepo, fetchRepoSummary, fetchSimilarRepos } from '@/lib/api';
-import { platformLabel, POOL_LABELS, TRACK_LABELS } from '@/lib/labels';
+import { originalDescription, platformLabel, POOL_LABELS, repoDescription, TRACK_LABELS } from '@/lib/labels';
 import type { ReadmeSummary, Repo } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +47,8 @@ export default async function RepoDetailPage({ params }: PageProps) {
   const updatedAt = formatDate(repo.pushedAt);
   const platform = platformLabel(repo.platform);
   const homepage = safeHttpUrl(repo.homepage);
+  const description = repoDescription(repo);
+  const original = originalDescription(repo);
 
   return (
     <div className="flex flex-col gap-8">
@@ -87,9 +89,14 @@ export default async function RepoDetailPage({ params }: PageProps) {
           <h1 className="break-words font-display text-title font-semibold text-foreground">
             {repo.fullName}
           </h1>
-          {repo.description ? (
-            <p className="max-w-3xl text-body leading-relaxed text-muted-foreground">
-              {repo.description}
+          {description ? (
+            <p className="max-w-3xl text-body leading-relaxed text-foreground">
+              {description}
+            </p>
+          ) : null}
+          {original ? (
+            <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
+              <span className="mr-2 font-medium">原文</span>{original}
             </p>
           ) : null}
         </div>

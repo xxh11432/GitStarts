@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from collections import Counter
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -11,9 +12,13 @@ import time
 from .collect import group, QUOTAS
 from .rules import blocked, KINDS, learn_reject, TRACKS, WEIGHTS
 
-STAGE = "full_name catalog_version pool_type track tracks skill_kind difficulty deploy_mode learn_score is_hot_featured raw_json audit_status".split()
+CATALOG_FIELDS = "full_name catalog_version pool_type track tracks skill_kind difficulty deploy_mode learn_score is_hot_featured".split()
+TRANSLATION = ["description_zh", "description_zh_hash"]
+STAGE = CATALOG_FIELDS + TRANSLATION + ["raw_json", "audit_status"]
 SHADOW = (
-    STAGE[:-2]
+    CATALOG_FIELDS
+    + TRANSLATION
+    + ["description_zh_at"]
     + (
         " owner name description homepage language license stars forks watchers open_issues topics category"
         " default_branch latest_release_tag latest_release_at pushed_at created_at size_kb is_template is_fork"
@@ -38,16 +43,44 @@ STAGE_SQL += (
 )
 # Approved overlaps need V2 membership and indexing metadata before cutover.
 # Leave their ID, V1 visibility, descriptive fields and document state intact.
-SHADOW_METADATA = STAGE[1:-2] + ["size_kb", "local_signals", *WEIGHTS]
+SHADOW_METADATA = CATALOG_FIELDS[1:] + ["size_kb", "local_signals", *WEIGHTS]
+# An overlap retains its V1 source until cutover. Never attach a translation for
+# the staged description if the two sources differ.
+MATCHES = "new.description_zh_hash=SHA2(REGEXP_REPLACE(repositories.description,'^[[:space:]]+|[[:space:]]+$',''),256)"
 SHADOW_SQL = (
     insert("repositories", SHADOW)
     + " AS new ON DUPLICATE KEY UPDATE "
     + ",".join(f"{c}=new.{c}" for c in SHADOW_METADATA)
+    + "".join(
+        f",{c}=IF({MATCHES},new.{c},repositories.{c})"
+        for c in TRANSLATION + ["description_zh_at"]
+    )
 )
+
+
+def overlay(rows, enriched):
+    # The canonical input is still checked against audit_report.json on --apply.
+    # An enriched file may change only the two optional translation fields.
+    for row, extra in zip(rows, enriched, strict=True):
+        if {k: v for k, v in extra.items() if k not in TRANSLATION} != {
+            k: v for k, v in row.items() if k not in TRANSLATION
+        }:
+            raise ValueError("Enriched JSONL differs from audited input")
+        row.update({key: extra.get(key) for key in TRANSLATION})
 
 
 def prepare(r, approved):
     row = r.copy()
+    source = (row.get("description") or "").strip()
+    text = (row.get("description_zh") or "").strip()
+    digest = (
+        hashlib.sha256(source.encode("utf8")).hexdigest() if source and text else None
+    )
+    if len(text) > 1000 or (
+        text and (not source or row.get("description_zh_hash") not in (None, digest))
+    ):
+        raise ValueError("Invalid or stale Chinese description")
+    row.update(description_zh=text or None, description_zh_hash=digest)
     row["owner"], row["name"] = row["full_name"].split("/")
     for key, limit in [
         ("homepage", 512),
@@ -71,6 +104,9 @@ def prepare(r, approved):
         row[key] = int(row[key])
     row.update(in_catalog=0, audit_status="approved" if approved else "pending")
     row["raw_json"] = json.dumps(row, ensure_ascii=False)
+    row["description_zh_at"] = (
+        datetime.now(timezone.utc).replace(tzinfo=None) if text else None
+    )
     for field in ("local_signals", "topics", "tracks"):
         row[field] = json.dumps(row[field], ensure_ascii=False)
     return tuple(row[k] for k in STAGE), tuple(row[k] for k in SHADOW)
@@ -148,6 +184,9 @@ def load(db, rows, report, shadow, approved, batch_size, sleep_ms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
+    parser.add_argument(
+        "--enriched", type=Path, help="Optional translated copy of the audited input"
+    )
     parser.add_argument("--batch-size", type=int, default=50)
     parser.add_argument("--sleep-ms", type=int, default=200)
     parser.add_argument("--shadow", action="store_true")
@@ -166,6 +205,9 @@ def main():
     with args.input.open(encoding="utf8") as f:
         rows = list(map(json.loads, f))
     validate(rows)
+    if args.enriched:
+        with args.enriched.open(encoding="utf8") as stream:
+            overlay(rows, map(json.loads, stream))
     prepared = [prepare(r, args.approved) for r in rows]
     if not args.apply:
         print(

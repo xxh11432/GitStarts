@@ -59,6 +59,22 @@ Review out/audit_report.md and out/audit_report.json against out/catalog_v2.json
 
 Inspect 20 per stratum and reject at five or more errors. Confirm zero lists or spam, inspect another 50 skills and spot check 30 compose roots before sign-off. Candidates are heuristic, and a deployment signal does not establish that a project builds. Update rules/exclude_rules.json with reviewed exceptions, then regenerate and review the new hash. Offline D04/D05 checks cover local mappings. The live API, human D03 and measured D07 coverage require separate checks. Keep the bundle offline until signed off.
 
+### Optional Chinese descriptions before import
+
+After review, run from a full checkout with the audited input and report in `deploy/catalog-v2/out`. The translator reuses the worker's JSON and language rules. Dry run needs no credentials and makes no requests. For an authorized translation run, inject `LLM_BASE_URL` (including the API version), `LLM_API_KEY` and `LLM_CHAT_MODEL` into the process environment. Only the description and a numeric row ID go to the model.
+
+```bash
+(
+  cd deploy/catalog-v2
+  python -m collector.translate_descriptions out/catalog_v2.jsonl --dry-run --batch-size 20
+  python -m collector.translate_descriptions out/catalog_v2.jsonl --apply --batch-size 20 \
+    --output out/catalog_v2.zh.jsonl
+  python -m collector.import_stage out/catalog_v2.jsonl --enriched out/catalog_v2.zh.jsonl --dry-run --shadow
+)
+```
+
+Repeat the same translation command after an interruption. Each successful batch atomically replaces the enriched file. Matching SHA-256 hashes of trimmed UTF-8 source text skip translation. Predominantly Chinese text is copied locally. Inspect translated samples for factual fidelity and technical terms before use. Keep the audited input and report unchanged. To use the enriched copy, add `--enriched out/catalog_v2.zh.jsonl` to the Phase 3 import below. The importer verifies the original audit digest and permits changes only to `description_zh` and `description_zh_hash`. Overlaps keep their V1 description and can take the staged translation early only when its hash matches that source.
+
 ## 3 · Stage and align IDs
 
 Deploy the expanded schema first. Enable **backend visibility filtering before any shadow writes**. Verify this applies to every list and search, including BM25. Keep direct detail and favorites accessible. Keep the V1 AI reader on repo_chunks without a required in_catalog payload field until Phase 5. With an approved bundle on the import host, supply MYSQL_PWD via the secret manager. Writes require --apply, a user and a database. The importer only connects to 127.0.0.1.
@@ -95,6 +111,17 @@ curl -fsS "$QDRANT_URL/collections/repo_chunks_v2"
 
 Use bge-m3, batch 16, 192 MB worker limit, on-disk Qdrant under 160 MB, INT8 with rescoring. Write summary chunks only for trending. Check the leading 100 from each track and skill first. Require at least 2,850 distinct approved repository IDs in the new collection, verified by scrolling payload IDs against stage. Check both overlaps and new IDs, zero foreign IDs, catalog_version=2 and in_catalog=true. A point count alone is insufficient. Stop for 429 backoff, resource pressure or frontend 5xx ≥0.5%.
 
+### Optional worker backfill during Phase 4
+
+Translation defaults to off. To fill missing or changed descriptions during the isolated build, add the following overrides to the Phase 4 worker invocation, or use this command in its place. Leave the live readers untouched. The worker processes trending and unchanged README rows too. It starts at most one description batch per second. Allow for other model calls on the same account and monitor for rate limiting.
+
+```bash
+DESCRIPTION_TRANSLATE_ENABLED=true DESCRIPTION_TRANSLATE_BATCH_SIZE=20 \
+  CATALOG_INDEX_TARGET_VERSION=2 QDRANT_COLLECTION=repo_chunks_v2 CATALOG_SUMMARY_ONLY_POOLS=trending \
+  INDEX_FULL_REBUILD=true INDEX_ON_STARTUP=true INDEX_MAX_REPOS=0 INDEX_INTERVAL_MINUTES=0 \
+  SUMMARY_BACKFILL_RPS=0.6 WORKER_ENABLED=true docker compose up -d --no-deps ingest-worker
+```
+
 ## 5 · Switch or roll back
 
 Schedule low traffic. Verify a shadow_loaded batch, backup, approved counts, tag backfill plan, Qdrant coverage and release environment passthrough. Pause the worker. SQL refuses an incomplete batch, preserves IDs and writes visibility and batch state in one transaction. External services switch separately. Rebuild tag associations using the compatible backend, retaining V1 associations or their backup. The single-column slug constraint prevents duplicate namespaces until Phase 6.
@@ -114,6 +141,17 @@ curl -fsS "$BASE_URL/api/repos/rank?type=total"
 ```
 
 Restart clears process-local BM25. Verify the new index and cache namespace. Once probes pass, recreate the normal worker with `WORKER_ENABLED=true docker compose up -d --no-deps ingest-worker` using the Phase 5 exports. Keep CATALOG_INDEX_TARGET_VERSION empty for normal operation so removals delete points. On failed health, wrong visibility or 5xx over 1%, immediately restore while the rollback window is open. Do not rerun cutover over an active batch.
+
+Cutover prefers a valid staged translation and retains a matching worker translation otherwise. A changed source falls back to the original until translated. To backfill after cutover or keep future syncs translated, use this normal worker invocation after successful probes. Leave the Phase 5 exports in effect. Failed batches keep their old hashes and retry on the next pass. BM25 refreshes within five minutes and cached detail responses can take an hour to expire.
+
+```bash
+DESCRIPTION_TRANSLATE_ENABLED=true DESCRIPTION_TRANSLATE_BATCH_SIZE=20 \
+  CATALOG_INDEX_TARGET_VERSION= QDRANT_COLLECTION=repo_chunks_v2 INDEX_ON_STARTUP=true \
+  WORKER_ENABLED=true docker compose up -d --no-deps ingest-worker
+mysql --login-path=catalog "$DB" -e "SELECT COUNT(*) AS pending_zh FROM repositories WHERE in_catalog=1 AND NULLIF(TRIM(description),'') IS NOT NULL AND (NULLIF(TRIM(description_zh),'') IS NULL OR description_zh_hash IS NULL OR description_zh_hash<>SHA2(REGEXP_REPLACE(description,'^[[:space:]]+|[[:space:]]+$',''),256))"
+```
+
+For rollback, stop the worker and restore the V1 snapshot. Older snapshots without translation columns restore the original descriptions with the new fields empty.
 
 ```bash
 docker compose stop ingest-worker

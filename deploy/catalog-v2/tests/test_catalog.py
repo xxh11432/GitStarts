@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 from collector import rules
 from collector.collect import select, audit, write_bundle, QUOTAS, group
 from collector.github_client import probe_query, queries
-from collector.import_stage import STAGE_SQL, SHADOW_SQL, validate, prepare, load
+from collector.import_stage import STAGE, SHADOW, STAGE_SQL, SHADOW_SQL, validate, prepare, load, overlay
 
 DAY = date(2026, 12, 25)
 
@@ -344,6 +344,24 @@ class Pipeline(unittest.TestCase):
             self.assertIn(f"{field}=new.{field}", updates)
         protected = {"id", "full_name", "in_catalog", "description", "repo_summary", "docs_indexed_at"}
         self.assertFalse(protected.intersection(u.split("=")[0] for u in updates))
+
+    def test_enriched_import_keeps_audited_fields(self):
+        row = bundle()[0]
+        stage, shadow = prepare(row, True)
+        self.assertIsNone(stage[STAGE.index("description_zh")])
+        self.assertIsNone(shadow[SHADOW.index("description_zh_at")])
+        with self.assertRaises(ValueError):
+            overlay([row], [{**row, "stars": 999999}])
+        with self.assertRaises(ValueError):
+            overlay([row], [])
+        overlay([row], [{**row, "description_zh": "构建 RAG 应用"}])
+        stage, shadow = prepare(row, True)
+        self.assertEqual(stage[STAGE.index("description_zh")], "构建 RAG 应用")
+        self.assertEqual(len(shadow[SHADOW.index("description_zh_hash")]), 64)
+        self.assertIsNotNone(shadow[SHADOW.index("description_zh_at")])
+        self.assertEqual(shadow[SHADOW.index("description")], row["description"])
+        with self.assertRaises(ValueError):
+            prepare({**row, "description_zh_hash": "stale"}, True)
 
     def test_shadow_rejects_incomplete_or_stale_ids(self):
         db = MagicMock()

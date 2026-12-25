@@ -1,5 +1,14 @@
 import type { Repo } from './types';
 
+export function repoDescription(repo: Pick<Repo, 'description' | 'descriptionZh'>): string {
+  return repo.descriptionZh?.trim() || repo.description?.trim() || '';
+}
+
+export function originalDescription(repo: Pick<Repo, 'description' | 'descriptionZh'>): string {
+  const original = repo.description?.trim() || '';
+  return original !== repoDescription(repo) ? original : '';
+}
+
 export const POOL_LABELS = { learnable: '可学习项目', skill: 'Skill 与 MCP', trending: '热榜风向标' };
 export const TRACK_LABELS = { agent: 'Agent', backend: '后端', fullstack: '全栈' };
 export const SKILL_KIND_LABELS = {

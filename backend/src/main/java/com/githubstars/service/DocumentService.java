@@ -74,6 +74,7 @@ public class DocumentService {
                         repo.getLanguage(), repo.getCategory(), repo.getLicense(), repo.getPlatform(),
                         repo.getStars(), repo.getForks(), repo.getLatestReleaseAt(),
                         repo.getRepoSummary(), repo.getDescription(),
+                        repo.getDescriptionZh(), repo.getDescriptionZhHash(),
                         assembler.parseTopics(repo.getTopics()), repo.getSizeKb(), Integer.valueOf(1).equals(repo.getArchived()),
                         repo.getPoolType(), repo.getTrack(),
                         assembler.parseTopics(repo.getTracks()), repo.getSkillKind(), repo.getDifficulty(),
@@ -120,6 +121,7 @@ public class DocumentService {
                             doc.getSha(), doc.getEtag(), doc.getContent(), doc.getTokenCount(),
                             doc.getLang(), repo.getPushedAt(), repo.getLanguage(), repo.getCategory(),
                             repo.getLicense(), repo.getPlatform(), repo.getStars(),
+                            repo.getDescription(), repo.getDescriptionZh(), repo.getDescriptionZhHash(),
                             repo.getPoolType(), repo.getTrack(), assembler.parseTopics(repo.getTracks()),
                             repo.getSkillKind(), repo.getDifficulty(), repo.getDeployMode(), repo.getLearnScore(),
                             repo.getHasDockerCompose(), !Boolean.FALSE.equals(repo.getInCatalog()), repo.getCatalogVersion());
@@ -211,6 +213,25 @@ public class DocumentService {
                 .eq(Repository::getId, repoId)
                 .set(Repository::getRepoSummary, value)
                 .set(Repository::getSummaryGeneratedAt, LocalDateTime.now()));
+    }
+
+    public void updateDescriptionZh(Long repoId, String translation, String sourceHash) {
+        Repository repo = repositoryMapper.selectById(repoId);
+        if (repo == null || repo.getDescription() == null || repo.getDescription().isBlank()) {
+            throw new IllegalArgumentException("仓库或原简介不存在");
+        }
+        String hash = Descriptions.hash(repo.getDescription());
+        if (sourceHash != null && !hash.equals(sourceHash)) {
+            throw new IllegalArgumentException("仓库简介已变更");
+        }
+        // Match bytes, including case, even on a case-insensitive MySQL collation.
+        int updated = repositoryMapper.update(null, new LambdaUpdateWrapper<Repository>()
+                .eq(Repository::getId, repoId)
+                .apply("BINARY description = BINARY {0}", repo.getDescription())
+                .set(Repository::getDescriptionZh, translation.strip())
+                .set(Repository::getDescriptionZhHash, hash)
+                .set(Repository::getDescriptionZhAt, LocalDateTime.now()));
+        if (updated == 0) throw new IllegalArgumentException("仓库简介已变更");
     }
 
     public void markIndexed(List<Long> repoIds) {

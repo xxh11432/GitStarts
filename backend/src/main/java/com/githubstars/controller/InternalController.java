@@ -3,6 +3,7 @@ package com.githubstars.controller;
 import com.githubstars.dto.AiMetricRequest;
 import com.githubstars.dto.ComparisonSaveRequest;
 import com.githubstars.dto.ConversationCreateRequest;
+import com.githubstars.dto.DescriptionZhRequest;
 import com.githubstars.dto.GithubSearchItem;
 import com.githubstars.dto.GithubSearchRequest;
 import com.githubstars.dto.IdeaCreateRequest;
@@ -33,6 +34,7 @@ import com.githubstars.service.QuotaKind;
 import com.githubstars.service.QuotaService;
 import com.githubstars.service.RankService;
 import com.githubstars.service.RepoService;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -213,6 +215,13 @@ public class InternalController {
     public Map<String, Object> updateRepoSummary(@PathVariable Long id,
                                                  @RequestBody RepoSummaryUpdateRequest request) {
         documentService.updateSummary(id, request.summary());
+        return Map.of("id", id);
+    }
+
+    @PostMapping("/repos/{id}/description-zh")
+    public Map<String, Object> updateDescriptionZh(@PathVariable Long id,
+                                                    @Valid @RequestBody DescriptionZhRequest request) {
+        documentService.updateDescriptionZh(id, request.descriptionZh(), request.sourceHash());
         return Map.of("id", id);
     }
 

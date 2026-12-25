@@ -346,6 +346,15 @@ class BackendClient:
             json_body={"summary": summary},
         )
 
+    async def update_repo_description_zh(
+        self, repo_id: int, description_zh: str, source_hash: str
+    ) -> None:
+        await self._request(
+            "POST",
+            f"/internal/repos/{repo_id}/description-zh",
+            json_body={"descriptionZh": description_zh, "sourceHash": source_hash},
+        )
+
     async def list_pending_docs(
         self, *, cursor: int | None = None, limit: int = 10
     ) -> dict[str, Any]:

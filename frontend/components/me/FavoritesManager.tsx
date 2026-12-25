@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
+import { repoDescription } from '@/lib/labels';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -143,7 +144,7 @@ export default function FavoritesManager({
           </div>
 
           <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-            {item.repo.description ?? '暂无简介'}
+            {repoDescription(item.repo) || '暂无简介'}
           </p>
 
           {editingId === item.id ? (
