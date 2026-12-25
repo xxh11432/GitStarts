@@ -1,0 +1,33 @@
+{
+  "review_exclusions": {
+    "kite-org/kite": "cluster dashboard",
+    "morethanmin/morethan-log": "static blog",
+    "fdarian/prisma-generator-drizzle": "schema generation",
+    "crafter-station/petdex": "pet gallery",
+    "leoyeai/agent-master-skills": "curated navigation",
+    "wuyoscar/gpt-image2-skill": "prompt gallery",
+    "danicet1993/pomfort-silverstack": "unverified product distribution",
+    "buildfirelong/cisco-modeling-labs": "unverified product distribution",
+    "axolotl-ai-cloud/axolotl": "model training",
+    "jakubantalik/thinking-orbs": "loading indicators",
+    "modevol-com/gqloom": "schema tooling",
+    "annayal-consumerxai/prod-farm-ios-core": "device farm",
+    "pascalorg/editor": "architecture editor",
+    "crbnos/carbon": "ERP",
+    "sanchezjatin/denise-audio-perfect-plate-x": "audio plugin"
+  },
+  "lists": "awesome|roadmaps?|interviews?|e?books?|tutorial-list|public-apis|cheat-?sheets?|study-notes|dotfiles|collections?|curated|papers?|resources?|learning-path|list-of|best-of",
+  "chinese_lists": "面经|面试题|电子书|学习路线|合集|资源导航|书单|资料汇总|福利导航|整理收集",
+  "spam": "公益中转|中转站|公益站|免费额度|注册福利|签到|账号拼车|福利中转|机场推荐|影视导航|盗版资源|免费中转|公益API|prompt[s-]*collection|prompt-list|awesome-prompts",
+  "cursor": "(?:[.]cursor[/\\\\]rules|cursor[-_ ./]*rules?|rules[-_ ]for[-_ ]cursor|cursor规则)",
+  "dify": "dify[-_ /]*(?:work[-_ ]?flows?|dsl|工作流)|(?:workflows?|工作流)[-_ ]*dify|dify.{0,40}(?:workflow|工作流)",
+  "giants": "^(?:(?:kubernetes|apache|facebook|chromium|tensorflow|pytorch)/|(?:torvalds/linux|golang/go|rust-lang/rust|nodejs/node)$)",
+  "languages": [
+    "markdown",
+    "tex",
+    "text",
+    "html",
+    "css",
+    ""
+  ]
+}

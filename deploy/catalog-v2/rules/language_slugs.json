@@ -1,0 +1,10 @@
+{
+  "C": "c",
+  "C++": "cpp",
+  "C#": "csharp",
+  "F#": "fsharp",
+  "Objective-C": "objective-c",
+  "PLSQL": "plsql",
+  "Shell": "shell",
+  "Jupyter Notebook": "jupyter-notebook"
+}

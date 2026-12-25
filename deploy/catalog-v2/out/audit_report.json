@@ -1,0 +1,614 @@
+{
+  "as_of": "2026-12-25",
+  "total": 3000,
+  "pools": {
+    "learnable": 2400,
+    "skill": 400,
+    "trending": 200
+  },
+  "tracks": {
+    "agent": 850,
+    "backend": 750,
+    "fullstack": 800
+  },
+  "languages": {
+    "Python": 918,
+    "TypeScript": 901,
+    "Rust": 182,
+    "PHP": 102,
+    "Go": 257,
+    "Java": 144,
+    "Jupyter Notebook": 19,
+    "Ruby": 30,
+    "C#": 11,
+    "Kotlin": 25,
+    "JavaScript": 216,
+    "Elixir": 11,
+    "Swift": 28,
+    "Vue": 26,
+    "Bicep": 1,
+    "Shell": 12,
+    "C++": 25,
+    "Crystal": 2,
+    "Lua": 1,
+    "Zig": 2,
+    "Svelte": 7,
+    "COBOL": 1,
+    "PowerShell": 2,
+    "Blade": 2,
+    "Erlang": 1,
+    "ABAP": 1,
+    "MDX": 4,
+    "C": 12,
+    "Objective-C": 2,
+    "Groovy": 1,
+    "Astro": 3,
+    "EJS": 1,
+    "XSLT": 1,
+    "Scala": 1,
+    "Perl": 1,
+    "Dart": 3,
+    "Nim": 1,
+    "F#": 1,
+    "Elm": 1,
+    "PLpgSQL": 1,
+    "Clojure": 1,
+    "OpenQASM": 1,
+    "Markdown": 4,
+    "HTML": 16,
+    "(unknown)": 14,
+    "TeX": 3,
+    "HLSL": 1
+  },
+  "stars": {
+    "P10": 214,
+    "P50": 1341,
+    "P90": 8497
+  },
+  "strata": {
+    "agent": {
+      "count": 850,
+      "stars": {
+        "P10": 166,
+        "P50": 1232,
+        "P90": 9328
+      },
+      "languages": {
+        "Python": 428,
+        "TypeScript": 200,
+        "Rust": 62,
+        "PHP": 6,
+        "Go": 62,
+        "Java": 19,
+        "Jupyter Notebook": 17,
+        "Ruby": 2,
+        "C#": 1,
+        "Kotlin": 10,
+        "JavaScript": 30,
+        "Elixir": 2,
+        "Swift": 3,
+        "Vue": 1,
+        "Bicep": 1,
+        "Shell": 2,
+        "C++": 4
+      }
+    },
+    "backend": {
+      "count": 750,
+      "stars": {
+        "P10": 324,
+        "P50": 1101,
+        "P90": 5529
+      },
+      "languages": {
+        "Go": 119,
+        "TypeScript": 145,
+        "Python": 197,
+        "Ruby": 15,
+        "Java": 94,
+        "PHP": 38,
+        "JavaScript": 47,
+        "Rust": 42,
+        "Crystal": 2,
+        "Lua": 1,
+        "Kotlin": 9,
+        "Zig": 1,
+        "Svelte": 2,
+        "COBOL": 1,
+        "Vue": 1,
+        "Elixir": 5,
+        "C++": 3,
+        "PowerShell": 1,
+        "C#": 7,
+        "Blade": 1,
+        "Erlang": 1,
+        "ABAP": 1,
+        "MDX": 3,
+        "Shell": 2,
+        "C": 2,
+        "Swift": 2,
+        "Objective-C": 2,
+        "Groovy": 1,
+        "Astro": 1,
+        "EJS": 1,
+        "XSLT": 1,
+        "Scala": 1,
+        "Perl": 1
+      }
+    },
+    "fullstack": {
+      "count": 800,
+      "stars": {
+        "P10": 132,
+        "P50": 798,
+        "P90": 5869
+      },
+      "languages": {
+        "TypeScript": 454,
+        "Python": 65,
+        "JavaScript": 66,
+        "Ruby": 13,
+        "Go": 49,
+        "PHP": 58,
+        "Java": 25,
+        "Rust": 18,
+        "C#": 2,
+        "Blade": 1,
+        "Dart": 2,
+        "Vue": 24,
+        "Svelte": 5,
+        "Nim": 1,
+        "F#": 1,
+        "Shell": 1,
+        "Kotlin": 4,
+        "Elm": 1,
+        "PLpgSQL": 1,
+        "Elixir": 4,
+        "Astro": 2,
+        "Clojure": 1,
+        "MDX": 1,
+        "OpenQASM": 1
+      }
+    },
+    "skill": {
+      "count": 400,
+      "stars": {
+        "P10": 1729,
+        "P50": 4227,
+        "P90": 31625
+      },
+      "languages": {
+        "Python": 168,
+        "JavaScript": 59,
+        "Go": 20,
+        "TypeScript": 84,
+        "Markdown": 4,
+        "Shell": 6,
+        "C": 1,
+        "Rust": 16,
+        "HTML": 15,
+        "(unknown)": 14,
+        "TeX": 3,
+        "C#": 1,
+        "Java": 4,
+        "Swift": 2,
+        "Zig": 1,
+        "PowerShell": 1,
+        "C++": 1
+      }
+    },
+    "trending": {
+      "count": 200,
+      "stars": {
+        "P10": 416,
+        "P50": 824,
+        "P90": 2873
+      },
+      "languages": {
+        "Python": 60,
+        "Go": 7,
+        "C": 9,
+        "C++": 17,
+        "Rust": 44,
+        "JavaScript": 14,
+        "Swift": 21,
+        "TypeScript": 18,
+        "HTML": 1,
+        "Java": 2,
+        "Jupyter Notebook": 2,
+        "Kotlin": 2,
+        "Shell": 1,
+        "Dart": 1,
+        "HLSL": 1
+      }
+    }
+  },
+  "signal_coverage": {
+    "has_docker_compose": 854,
+    "has_dockerfile": 799,
+    "has_env_example": 742,
+    "has_manifest": 2249,
+    "has_tests": 1282,
+    "has_readme_setup": 1931
+  },
+  "hot_overlap": 32,
+  "baseline_overlap": null,
+  "checks": {
+    "D01": {
+      "quotas": true,
+      "duplicates": 0
+    },
+    "D02": {
+      "lists": 0,
+      "invalid": 0,
+      "over_50000": 0,
+      "run_evidence": 2400
+    },
+    "D03": {
+      "sample_count": 100,
+      "manual_review": "required (<5% mislabels)"
+    },
+    "D04": {
+      "language_slugs": {
+        "C": "c",
+        "C++": "cpp",
+        "C#": "csharp"
+      },
+      "api": "pending cutover"
+    },
+    "D05": {
+      "top_50_leaks": []
+    },
+    "D06": {
+      "kinds": {
+        "skill_pack": 196,
+        "coding_harness": 23,
+        "single_skill": 74,
+        "mcp_server": 107
+      },
+      "invalid": 0,
+      "cursor": 0,
+      "dify": 0,
+      "spam": 0
+    },
+    "D07": {
+      "hot_candidates": 232,
+      "delta_sources": {
+        "estimated": 232
+      },
+      "api": "pending weekly <=20 / monthly <=30 and day 7 snapshot coverage >=95%"
+    },
+    "D08": {
+      "compose_roots": 896,
+      "missing": 0
+    }
+  },
+  "rejected": {
+    "language": 250,
+    "list": 333,
+    "no_manifest": 708,
+    "size": 91,
+    "spam": 54,
+    "off_topic_or_skill_evidence": 48,
+    "stars": 64,
+    "cursor": 201,
+    "off_topic": 135,
+    "manual_review": 15,
+    "dify": 22,
+    "deprecated_or_list": 29,
+    "empty_starter": 58,
+    "giant": 28,
+    "stale": 112,
+    "no_fullstack_evidence": 296,
+    "over_quota_agent": 103,
+    "over_quota_backend": 456,
+    "over_quota_fullstack": 170,
+    "over_quota_skill": 867,
+    "over_quota_trending": 54
+  },
+  "top_topics": [
+    [
+      "ai-agents",
+      804
+    ],
+    [
+      "llm",
+      493
+    ],
+    [
+      "typescript",
+      423
+    ],
+    [
+      "python",
+      391
+    ],
+    [
+      "ai",
+      382
+    ],
+    [
+      "mcp",
+      373
+    ],
+    [
+      "self-hosted",
+      365
+    ],
+    [
+      "claude-code",
+      313
+    ],
+    [
+      "react",
+      254
+    ],
+    [
+      "next-js",
+      252
+    ],
+    [
+      "rag",
+      234
+    ],
+    [
+      "agent-skills",
+      231
+    ],
+    [
+      "codex",
+      198
+    ],
+    [
+      "go",
+      194
+    ],
+    [
+      "docker",
+      192
+    ],
+    [
+      "fastapi",
+      189
+    ],
+    [
+      "node-js",
+      179
+    ],
+    [
+      "claude",
+      175
+    ],
+    [
+      "openai",
+      173
+    ],
+    [
+      "rust",
+      151
+    ],
+    [
+      "langchain",
+      143
+    ],
+    [
+      "ollama",
+      141
+    ],
+    [
+      "mcp-server",
+      137
+    ],
+    [
+      "agentic-ai",
+      135
+    ],
+    [
+      "cli",
+      128
+    ],
+    [
+      "javascript",
+      120
+    ],
+    [
+      "developer-tools",
+      115
+    ],
+    [
+      "rest-api",
+      115
+    ],
+    [
+      "api",
+      114
+    ],
+    [
+      "langgraph",
+      113
+    ],
+    [
+      "tailwindcss",
+      109
+    ],
+    [
+      "postgresql",
+      104
+    ],
+    [
+      "java",
+      100
+    ],
+    [
+      "cursor",
+      100
+    ],
+    [
+      "redis",
+      99
+    ],
+    [
+      "multi-agent",
+      97
+    ],
+    [
+      "gemini",
+      93
+    ],
+    [
+      "anthropic",
+      93
+    ],
+    [
+      "nestjs",
+      92
+    ],
+    [
+      "chatbot",
+      89
+    ],
+    [
+      "backend",
+      85
+    ],
+    [
+      "spring-boot",
+      85
+    ],
+    [
+      "skills",
+      84
+    ],
+    [
+      "chatgpt",
+      83
+    ],
+    [
+      "php",
+      83
+    ],
+    [
+      "prisma",
+      82
+    ],
+    [
+      "vue",
+      80
+    ],
+    [
+      "deepseek",
+      78
+    ],
+    [
+      "authentication",
+      78
+    ],
+    [
+      "automation",
+      75
+    ]
+  ],
+  "samples": [
+    "Bruce848647703/Atlas-MultiAsset-Advisor",
+    "gomate-community/TrustRAG",
+    "mfmezger/conversational-agent-langchain",
+    "spider-rs/spider",
+    "ConardLi/easy-agent",
+    "DevnorsAI/devnors-data-python",
+    "Abraxas-365/langchain-rust",
+    "adongwanai/learn-workbuddy",
+    "Anionex/banana-slides",
+    "ddxfish/sapphire",
+    "hiyouga/EasyR1",
+    "aandrew-me/tgpt",
+    "embabel/embabel-agent",
+    "waooAI/waoowaoo",
+    "JetBrains/go-modern-guidelines",
+    "Rath-Team/OpenRath",
+    "PatterAI/Patter",
+    "nextlevelbuilder/goclaw",
+    "FareedKhan-dev/all-agentic-architectures",
+    "LucasBassetti/react-simple-chatbot",
+    "hantsy/nestjs-rest-sample",
+    "mojolicious/mojo.js",
+    "permitio/opal",
+    "drmingler/docling-api",
+    "Ovi/DummyJSON",
+    "amplify-education/serverless-domain-manager",
+    "nats-io/nats.rs",
+    "greenroach/express-ts-template",
+    "zhangyuang/ssr",
+    "opendevops-cn/codo-admin",
+    "suitenumerique/people",
+    "cdimascio/generator-express-no-stress",
+    "lovoo/goka",
+    "NodeBB/NodeBB",
+    "Erudika/para",
+    "flippercloud/flipper",
+    "spec-first/connexion",
+    "apecloud/kubeblocks",
+    "octobercms/october",
+    "lldap/lldap",
+    "Jazee6/cloudflare-ai-web",
+    "OtterMind/Nubase",
+    "Viren070/AIOStreams",
+    "denghongcai/forsaken-mail",
+    "otatechie/guacpanel-tailwind",
+    "docusealco/docuseal",
+    "biolend83/tubehaus",
+    "majodev/google-webfonts-helper",
+    "louislam/its-mytabs",
+    "AgenticResourceRegistry/AgenticResourceRegistry",
+    "sambecker/exif-photo-blog",
+    "itsnitinr/vscode-portfolio",
+    "Anil-matcha/suparagent",
+    "LuxAlgo/trade-journal",
+    "pheralb/slug",
+    "Micrurus-Ai/Corvid-lang",
+    "cachethq/cachet",
+    "intelligo-dev/intelligo",
+    "factory-js/factory-js",
+    "nasirkhan/laravel-starter",
+    "Kiterlin/anti-defensive-writing",
+    "doorlessai/explainer-video",
+    "komako-workshop/stringers",
+    "everyinfra/everyinfra-agent-plugins",
+    "jangviktor-web/nihaixia",
+    "Claude-Guardian/Claude-Guardian",
+    "Gentleman-Programming/gentle-ai",
+    "mikehasa/golive-skill",
+    "tirth8205/code-review-graph",
+    "microsoft/playwright-mcp",
+    "arabold/docs-mcp-server",
+    "EL4CTEO/fast-anything",
+    "study8677/repobrain",
+    "Q00/ouroboros",
+    "alirezarezvani/claude-skills",
+    "Hithink-Tech-Org/Financial-API",
+    "zhouxiaoka/autoclip",
+    "haris-musa/excel-mcp-server",
+    "nateherkai/scroll-craft",
+    "xikhar/pixelcore",
+    "finiteloop/truss",
+    "githubnext/pdd-kit",
+    "thom-heinrich/piratecontextprotocol",
+    "vunokfertoas/rattle",
+    "3merillon/mote",
+    "shellus/phonelink",
+    "yyexee/nautilus-trader",
+    "anomalyco/baku",
+    "l0K1ngg/how-to-train-your-gpt-zh",
+    "GustavoDing/kaleidoscope",
+    "matheusmongarde/zapflow",
+    "sai2fast/zword",
+    "locraftapp/locavatar",
+    "QwinkleTee/fastsh",
+    "made-in-common/img-auto-parallax",
+    "panxxpan/Tela-H3-Studio",
+    "ehmo/imsg",
+    "ubaada/kimodo-qwen-adapter",
+    "kukuvm/kuku-remote",
+    "ShintoKosei/Opusetta"
+  ],
+  "catalog_sha256": "b3be00665703617457d0d6d96b6ea8261dcc5d11047bd028b6a889315b9600b7"
+}
