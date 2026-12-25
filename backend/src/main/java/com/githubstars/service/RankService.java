@@ -33,7 +33,7 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
         Boolean visible = catalog.visibility(inCatalog);
         String key = cache.catalogKey("rank:" + Arrays.asList(visible, board, language, topic, pool, track, size));
         return cache.get(key, new TypeReference<List<RepoResponse>>() {}).orElseGet(() -> {
-            String scope = "total".equals(board) && catalog.filterInCatalog() && !StringUtils.hasText(pool)
+            String scope = "total".equals(board) && catalog.activeVersion() >= 2 && !StringUtils.hasText(pool)
                     ? "learnable" : pool;
             var query = CatalogFilter.of(scope, track).query(visible);
             query.eq(StringUtils.hasText(language), Repository::getLanguage, language);
@@ -62,7 +62,7 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
     }
 
     private List<RepoResponse> compute(String board, LambdaQueryWrapper<Repository> query, int limit) {
-        boolean active = catalog.filterInCatalog();
+        boolean v2 = catalog.activeVersion() >= 2;
         switch (board) {
             case "weekly", "monthly", "trending_weekly", "trending_monthly" -> {
                 boolean weekly = board.endsWith("weekly");
@@ -70,7 +70,7 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
                 if (trending) {
                     query.and(w -> w.eq(Repository::getPoolType, "trending").or().eq(Repository::getIsHotFeatured, true));
                 }
-                if (!active && !trending && repositories.snapshotDate(false) == null) {
+                if (!v2 && !trending && repositories.snapshotDate(catalog.filterInCatalog()) == null) {
                     query.ge(Repository::getPushedAt, LocalDateTime.now().minusDays(weekly ? 7 : 30))
                             .orderByDesc(Repository::getStars);
                 } else {
@@ -89,7 +89,7 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
             case "skill_hot" -> query.eq(Repository::getPoolType, "skill")
                     .orderByDesc(Repository::getVelocityScore, Repository::getStars);
             case "active" -> query.orderByDesc(Repository::getHeatScore, Repository::getStars);
-            case "new" -> query.ge(active, Repository::getCreatedAt, LocalDateTime.now().minusDays(90))
+            case "new" -> query.ge(v2, Repository::getCreatedAt, LocalDateTime.now().minusDays(90))
                     .orderByDesc(Repository::getCreatedAt);
             default -> query.orderByDesc(Repository::getStars);
         }

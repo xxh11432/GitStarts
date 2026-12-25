@@ -15,7 +15,7 @@ from app.services.intent_routing import docker_compose
 from worker.chunk import estimate_tokens
 from worker.embed import EmbeddingCache
 from worker.fetch_docs import GithubFetchError, ReadmeFetcher
-from worker.index import index_readme, summary_only
+from worker.index import index_readme, index_visible, summary_only
 from worker.lang_detect import needs_translation
 from worker.summarize import RepoSummarizer, SummaryError, build_metadata, fallback_summary
 from worker.translate import ReadmeTranslator, TranslationError
@@ -124,14 +124,15 @@ async def run_index_pass(
 
                 repo_id = int(item.get("repoId") or 0)
                 full_name = str(item.get("fullName") or "")
-                if not repo_id or (not full_name and item.get("inCatalog") is not False):
+                visible = index_visible(settings, item)
+                if not repo_id or (not full_name and visible):
                     continue
 
                 stats.processed += 1
                 try:
                     # Track changes independent of pushedAt (including removals and re-entry).
                     mode_key = _collection_key(settings, f"index:mode:{repo_id}")
-                    if item.get("inCatalog") is False:
+                    if not visible:
                         await vector.delete_repo(repo_id)
                         await cache.set_text(mode_key, "removed")
                         stats.skipped += 1
@@ -228,7 +229,7 @@ async def _index_item(
     index_summary: bool = False,
 ) -> str:
     repo_id = int(item["repoId"])
-    if item.get("inCatalog") is False:
+    if not index_visible(settings, item):
         await vector.delete_repo(repo_id)
         return "skipped"
     full_name = str(item["fullName"])
@@ -516,7 +517,7 @@ async def _translate_pending_doc(
     repo_id = int(item.get("repoId") or 0)
     full_name = str(item.get("fullName") or "")
     content = str(item.get("content") or "")
-    if repo_id and item.get("inCatalog") is False:
+    if repo_id and not index_visible(settings, item):
         await vector.delete_repo(repo_id)
         return
     if summary_only(settings, item) or not repo_id or not full_name or not content:
@@ -596,6 +597,9 @@ def _repo_payload(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "poolType": item.get("poolType"),
         "track": item.get("track"),
+        "tracks": item.get("tracks"),
+        "deployMode": item.get("deployMode"),
+        "catalogVersion": item.get("catalogVersion"),
         "difficulty": item.get("difficulty"),
         "skillKind": item.get("skillKind"),
         "hasDockerCompose": docker_compose(item),

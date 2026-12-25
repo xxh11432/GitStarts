@@ -41,6 +41,7 @@ export interface Repo {
   defaultBranch?: string;
   pushedAt?: string;
   createdAt?: string;
+  repoSummary?: string;
   poolType?: 'learnable' | 'skill' | 'trending';
   track?: 'agent' | 'backend' | 'fullstack';
   tracks?: string[];
@@ -50,6 +51,9 @@ export interface Repo {
   learnScore?: number;
   isHotFeatured?: boolean;
   sizeKb?: number;
+  isFork?: boolean;
+  isTemplate?: boolean;
+  hasDockerCompose?: boolean;
   localSignals?: {
     hasDockerCompose?: boolean;
     hasDockerfile?: boolean;
@@ -62,7 +66,9 @@ export interface Repo {
   starDelta30d?: number;
   deltaSource?: 'snapshot' | 'estimated' | 'pending';
   velocityScore?: number;
+  lastSnapshotDate?: string;
   inCatalog?: boolean;
+  catalogVersion?: number;
   legacyNote?: string;
 }
 

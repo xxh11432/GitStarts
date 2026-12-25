@@ -336,13 +336,29 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(json.loads(stage[-2])["in_catalog"], 0)
         self.assertEqual(len(stage), STAGE_SQL.count("%s"))
         self.assertEqual(len(shadow), SHADOW_SQL.count("%s"))
-        self.assertIn("ON DUPLICATE KEY UPDATE id=id", SHADOW_SQL)
+        updates = SHADOW_SQL.split("ON DUPLICATE KEY UPDATE ")[1].split(",")
+        for field in (
+            "catalog_version", "pool_type", "track", "tracks", "skill_kind",
+            "difficulty", "deploy_mode", "learn_score", "has_docker_compose",
+        ):
+            self.assertIn(f"{field}=new.{field}", updates)
+        protected = {"id", "full_name", "in_catalog", "description", "repo_summary", "docs_indexed_at"}
+        self.assertFalse(protected.intersection(u.split("=")[0] for u in updates))
+
+    def test_shadow_rejects_incomplete_or_stale_ids(self):
+        db = MagicMock()
+        cur = db.cursor.return_value.__enter__.return_value
+        for counts in ((2999, 2999), (3000, 2999), (3001, 3000)):
+            cur.fetchone.side_effect = [("staging",), (3000,), counts]
+            with self.assertRaisesRegex(ValueError, "Shadow IDs"):
+                load(db, [prepare(bundle()[0], True)], "{}", True, True, 50, 200)
+        db.commit.assert_not_called()
 
     @patch("collector.import_stage.time.sleep")
     def test_pacing(self, sleep):
         db = MagicMock()
         cur = db.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [("staging",), ("staging",), (3000,)]
+        cur.fetchone.side_effect = [("staging",), ("staging",), (3000,), (3000, 3000)]
         load(db, [prepare(bundle()[0], True)] * 51, "{}", True, True, 50, 200)
         self.assertEqual(db.commit.call_count, 2)
         sleep.assert_called_once_with(0.2)

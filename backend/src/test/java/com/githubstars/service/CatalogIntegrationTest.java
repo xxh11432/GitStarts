@@ -36,6 +36,7 @@ class CatalogIntegrationTest {
 
     @BeforeAll static void metadata() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), Repository.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), RepoDocument.class);
     }
 
     @Test void metaCountsEachAliasOncePerRepositoryAndOmitsNoise() {
@@ -53,7 +54,6 @@ class CatalogIntegrationTest {
     }
 
     @Test void shadowIndexPagePreservesAllFieldsAndExplicitVisibility() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), RepoDocument.class);
         var repo = new Repository();
         repo.setId(89L);
         repo.setPoolType("learnable");
@@ -62,20 +62,84 @@ class CatalogIntegrationTest {
         repo.setHasDockerCompose(true);
         repo.setInCatalog(false);
         repo.setStarDelta7d(99);
+        repo.setSizeKb(512);
+        repo.setTopics("[\"boilerplate\"]");
         repo.setDeltaSource("snapshot");
         when(mapper.selectList(any())).thenReturn(List.of(repo));
         var documents = new DocumentService(mock(RepoDocumentMapper.class), mapper, assembler, catalog);
-        var page = documents.listIndexRepos(0L, 100, "learnable", "backend", false);
+        var page = documents.listIndexRepos(0L, 100, "learnable", "backend", false, null);
         assertThat(page.nextCursor()).isEqualTo(89L);
         var item = page.items().get(0);
         assertThat(item.inCatalog()).isFalse();
         assertThat(item.tracks()).containsExactly("agent", "backend");
         assertThat(item.hasDockerCompose()).isTrue();
         assertThat(item.starDelta7d()).isEqualTo(99);
+        assertThat(item.sizeKb()).isEqualTo(512);
+        assertThat(item.topics()).containsExactly("boilerplate");
         ArgumentCaptor<LambdaQueryWrapper<Repository>> query = ArgumentCaptor.captor();
         verify(mapper).selectList(query.capture());
         assertThat(query.getValue().getSqlSegment()).contains("pool_type", "in_catalog", "JSON_CONTAINS(tracks");
         assertThat(query.getValue().getParamNameValuePairs()).containsValue(false);
+    }
+
+    @Test void targetVersionOverridesVisibilityBeforePaginationAndPreservesBothPayloads() {
+        var docs = mock(RepoDocumentMapper.class);
+        var documents = new DocumentService(docs, mapper, assembler, catalog);
+        var overlap = new Repository();
+        overlap.setId(1L);
+        overlap.setInCatalog(true);
+        overlap.setCatalogVersion(2);
+        var shadow = new Repository();
+        shadow.setId(2L);
+        shadow.setInCatalog(false);
+        shadow.setCatalogVersion(2);
+        shadow.setPoolType("skill");
+        shadow.setTrack("agent");
+        shadow.setTracks("[\"agent\",\"backend\"]");
+        shadow.setSkillKind("mcp_server");
+        shadow.setDifficulty("beginner");
+        shadow.setDeployMode("local-cli");
+        shadow.setLearnScore(70);
+        shadow.setHasDockerCompose(false);
+        var rows = List.of(overlap, shadow);
+        when(mapper.selectList(any())).thenReturn(rows);
+        when(mapper.selectBatchIds(anyList())).thenReturn(rows);
+        var pending = rows.stream().map(repo -> {
+            var doc = new RepoDocument();
+            doc.setRepoId(repo.getId());
+            doc.setContent("README");
+            return doc;
+        }).toList();
+        when(docs.selectList(any())).thenReturn(List.of(), pending);
+
+        var index = documents.listIndexRepos(0L, 2, null, null, true, 2);
+        var backfill = documents.listPendingLangDocs(0L, 2, 2);
+        assertThat(backfill.nextCursor()).isEqualTo(2L);
+        assertThat(backfill.items()).extracting("inCatalog").containsExactly(true, false);
+        var json = new ObjectMapper();
+        var indexed = json.valueToTree(index.items().get(1));
+        var translated = json.valueToTree(backfill.items().get(1));
+        for (String field : List.of("poolType", "track", "tracks", "skillKind", "difficulty",
+                "deployMode", "learnScore", "hasDockerCompose", "inCatalog", "catalogVersion")) {
+            assertThat(translated.hasNonNull(field)).as(field).isTrue();
+            assertThat(translated.get(field)).as(field).isEqualTo(indexed.get(field));
+        }
+        ArgumentCaptor<LambdaQueryWrapper<Repository>> indexQuery = ArgumentCaptor.captor();
+        verify(mapper).selectList(indexQuery.capture());
+        ArgumentCaptor<LambdaQueryWrapper<RepoDocument>> docsQuery = ArgumentCaptor.captor();
+        verify(docs, times(2)).selectList(docsQuery.capture());
+        for (var query : List.of(indexQuery.getValue(), docsQuery.getValue())) {
+            assertThat(query.getSqlSegment()).contains("catalog_version", "LIMIT 2").doesNotContain("in_catalog");
+            assertThat(query.getParamNameValuePairs()).containsValue(2);
+        }
+    }
+
+    @Test void pendingWithoutTargetKeepsConfiguredVisibility() {
+        var docs = mock(RepoDocumentMapper.class);
+        new DocumentService(docs, mapper, assembler, catalog).listPendingLangDocs(null, 10, null);
+        ArgumentCaptor<LambdaQueryWrapper<RepoDocument>> query = ArgumentCaptor.captor();
+        verify(docs).selectList(query.capture());
+        assertThat(query.getValue().getSqlSegment()).contains("in_catalog=1").doesNotContain("catalog_version");
     }
 
     @Test void cacheSeparatesVersionsAndRotatesWithoutScanningKeys() {

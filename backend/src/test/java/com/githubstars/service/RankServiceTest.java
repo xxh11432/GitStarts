@@ -59,6 +59,17 @@ class RankServiceTest {
         assertThat(query.getValue().getSqlSegment()).contains("star_delta_7d DESC");
     }
 
+    @Test void filteringShadowRowsKeepsV1RankingsAcrossAllVisiblePools() {
+        var live = new RankService(mapper, assembler, cache, new Categorizer(),
+                new CatalogProperties(true, "v1", 1, "v1", false, "repo_chunks"));
+        live.rank("total", null, null, 20, null, null, null);
+        live.rank("weekly", null, null, 20, null, null, null);
+        ArgumentCaptor<Wrapper<Repository>> query = ArgumentCaptor.captor();
+        verify(mapper, times(2)).selectList(query.capture());
+        assertThat(query.getAllValues().get(0).getSqlSegment()).contains("in_catalog").doesNotContain("pool_type");
+        assertThat(query.getValue().getSqlSegment()).contains("in_catalog", "pushed_at", "stars DESC");
+    }
+
     @Test void overviewComputesAllSixSectionsAndCachesOnce() {
         when(cache.catalogKey("rank:overview")).thenReturn("rank:overview");
         when(mapper.snapshotDate(true)).thenReturn(LocalDate.now());

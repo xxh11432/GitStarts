@@ -36,8 +36,14 @@ STAGE_SQL += (
     + ",".join(f"{c}=new.{c}" for c in STAGE[1:] + ["collected_at"])
     + ",reject_reason=NULL"
 )
-# A no-op preserves all V1 metadata and indexed document state on overlap.
-SHADOW_SQL = insert("repositories", SHADOW) + " ON DUPLICATE KEY UPDATE id=id"
+# Approved overlaps need V2 membership and indexing metadata before cutover.
+# Leave their ID, V1 visibility, descriptive fields and document state intact.
+SHADOW_METADATA = STAGE[1:-2] + ["size_kb", "local_signals", *WEIGHTS]
+SHADOW_SQL = (
+    insert("repositories", SHADOW)
+    + " AS new ON DUPLICATE KEY UPDATE "
+    + ",".join(f"{c}=new.{c}" for c in SHADOW_METADATA)
+)
 
 
 def prepare(r, approved):
@@ -121,6 +127,15 @@ def load(db, rows, report, shadow, approved, batch_size, sleep_ms):
                     raise ValueError(
                         "Stale stage rows. Reconcile stage before retrying."
                     )
+                if shadow:
+                    cur.execute(
+                        "SELECT COUNT(*), COUNT(s.full_name) FROM repositories r "
+                        "LEFT JOIN repo_catalog_stage s ON s.full_name=r.full_name "
+                        "AND s.catalog_version=r.catalog_version AND s.audit_status='approved' "
+                        "WHERE r.catalog_version=2"
+                    )
+                    if cur.fetchone() != (3000, 3000):
+                        raise ValueError("Shadow IDs must match the approved V2 stage")
                 cur.execute(
                     "UPDATE catalog_batches SET status=%s, report_json=%s WHERE catalog_version=2",
                     ("shadow_loaded" if shadow and approved else "auditing", report),

@@ -61,9 +61,12 @@ Inspect 20 per stratum and reject at five or more errors. Confirm zero lists or 
 
 ## 3 · Stage and align IDs
 
-Deploy compatible readers **with visibility filtering enabled before any shadow writes**. Verify this applies to every list and search, including BM25. Keep direct detail and favorites accessible. Ensure the release passes all named environment settings through Compose. With an approved bundle on the import host, supply MYSQL_PWD via the secret manager. Writes require --apply, a user and a database. The importer only connects to 127.0.0.1.
+Deploy the expanded schema first. Enable **backend visibility filtering before any shadow writes**. Verify this applies to every list and search, including BM25. Keep direct detail and favorites accessible. Keep the V1 AI reader on repo_chunks without a required in_catalog payload field until Phase 5. With an approved bundle on the import host, supply MYSQL_PWD via the secret manager. Writes require --apply, a user and a database. The importer only connects to 127.0.0.1.
 
 ```bash
+CATALOG_FILTER_IN_CATALOG=true CATALOG_ACTIVE_VERSION=1 CATALOG_CACHE_PREFIX=v1 \
+  CATALOG_SYNC_MODE=v1 CATALOG_SNAPSHOT_ENABLED=false SYNC_ENABLED=false QDRANT_COLLECTION=repo_chunks \
+  docker compose up -d --no-deps --wait backend
 (
   cd deploy/catalog-v2
   python -m pip install 'PyMySQL[rsa]>=1.1,<2'
@@ -73,22 +76,24 @@ Deploy compatible readers **with visibility filtering enabled before any shadow 
 mysql --login-path=catalog "$DB" -e "SELECT pool_type,track,COUNT(*) FROM repo_catalog_stage WHERE audit_status='approved' GROUP BY pool_type,track; SELECT status FROM catalog_batches WHERE catalog_version=2"
 ```
 
-One importer at a time. To stage pending review only, omit --approved and --shadow. Retry a partial staging batch using the same file and settings. Resolve stale names before reloading a different bundle. Existing IDs and V1 content stay intact. New rows are invisible. Begin daily snapshot collection with the compatible backend as soon as IDs exist.
+One importer at a time. To stage pending review only, omit --approved and --shadow. Retry a partial staging batch using the same file and settings. Resolve stale names before reloading a different bundle. Approved overlaps receive catalog_version=2 and V2 indexing metadata while keeping their existing IDs, visibility and V1 descriptive fields. New V2 rows have in_catalog=0. Confirm shadow_loaded and exactly 3,000 approved V2 IDs before indexing.
 
 ## 4 · Prepare vectors
 
-The V2 worker must support approved stage metadata and IDs including hidden rows, and write payloads with future visibility. Check that integration before running it. Create the collection only if absent. Use separate worker configuration and keep live readers on repo_chunks.
+Create the collection only if absent. Scope both overrides below to the isolated ingest-worker command. Leave live readers on repo_chunks. The worker sends targetCatalogVersion=2 to both internal paging endpoints and indexes matching rows with in_catalog=true in repo_chunks_v2 regardless of current SQL visibility. Missing or different versions are rejected. The worker shares the document store with V1, so keep the backup and the normal worker stopped.
 
 ```bash
 curl -fsS -X PUT "$QDRANT_URL/collections/repo_chunks_v2" -H 'Content-Type: application/json' \
   -d '{"vectors":{"size":1024,"distance":"Cosine","on_disk":true},"quantization_config":{"scalar":{"type":"int8","always_ram":false}}}'
-QDRANT_COLLECTION=repo_chunks_v2 SUMMARY_BACKFILL_RPS=0.6 WORKER_ENABLED=true \
+CATALOG_INDEX_TARGET_VERSION=2 QDRANT_COLLECTION=repo_chunks_v2 CATALOG_SUMMARY_ONLY_POOLS=trending \
+  INDEX_FULL_REBUILD=true INDEX_ON_STARTUP=true INDEX_MAX_REPOS=0 INDEX_INTERVAL_MINUTES=0 \
+  SUMMARY_BACKFILL_RPS=0.6 WORKER_ENABLED=true \
   docker compose up -d --no-deps ingest-worker
 docker stats --no-stream
 curl -fsS "$QDRANT_URL/collections/repo_chunks_v2"
 ```
 
-Use bge-m3, batch 16, 192 MB worker limit, on-disk Qdrant under 160 MB, INT8 with rescoring. Reuse unchanged SHA documents. Write summary chunks only for trending. Check the leading 100 from each track and skill first. Require at least 2,850 distinct approved repository IDs in the new collection, verified by scrolling payload IDs against stage. A point count alone is insufficient. Stop for 429 backoff, resource pressure or frontend 5xx ≥0.5%.
+Use bge-m3, batch 16, 192 MB worker limit, on-disk Qdrant under 160 MB, INT8 with rescoring. Write summary chunks only for trending. Check the leading 100 from each track and skill first. Require at least 2,850 distinct approved repository IDs in the new collection, verified by scrolling payload IDs against stage. Check both overlaps and new IDs, zero foreign IDs, catalog_version=2 and in_catalog=true. A point count alone is insufficient. Stop for 429 backoff, resource pressure or frontend 5xx ≥0.5%.
 
 ## 5 · Switch or roll back
 
@@ -98,7 +103,8 @@ Schedule low traffic. Verify a shadow_loaded batch, backup, approved counts, tag
 docker compose stop ingest-worker
 mysql --login-path=catalog "$DB" < deploy/catalog-v2/03_cutover_v2.sql
 export CATALOG_FILTER_IN_CATALOG=true CATALOG_CACHE_PREFIX=v2 QDRANT_COLLECTION=repo_chunks_v2
-export MATCH_CACHE_VERSION=v8 SYNC_MODE=v2 SYNC_ENABLED=false WORKER_ENABLED=false
+export CATALOG_INDEX_TARGET_VERSION= CATALOG_ACTIVE_VERSION=2 CATALOG_SYNC_MODE=v2
+export CATALOG_SNAPSHOT_ENABLED=true MATCH_CACHE_VERSION=v8 SYNC_ENABLED=false WORKER_ENABLED=false
 docker compose up -d --no-deps --wait backend
 docker compose up -d --no-deps --wait llm-service
 curl -fsS "$BASE_URL/api/health"
@@ -107,14 +113,16 @@ curl -fsS "$BASE_URL/api/meta"
 curl -fsS "$BASE_URL/api/repos/rank?type=total"
 ```
 
-Restart clears process-local BM25. Verify the new index and cache namespace. On failed health, wrong visibility or 5xx over 1%, immediately restore while the rollback window is open. Do not rerun cutover over an active batch.
+Restart clears process-local BM25. Verify the new index and cache namespace. Once probes pass, recreate the normal worker with `WORKER_ENABLED=true docker compose up -d --no-deps ingest-worker` using the Phase 5 exports. Keep CATALOG_INDEX_TARGET_VERSION empty for normal operation so removals delete points. On failed health, wrong visibility or 5xx over 1%, immediately restore while the rollback window is open. Do not rerun cutover over an active batch.
 
 ```bash
+docker compose stop ingest-worker
 mysql --login-path=catalog "$DB" < deploy/catalog-v2/04_rollback_v1.sql
 export QDRANT_COLLECTION=repo_chunks CATALOG_CACHE_PREFIX=v1 MATCH_CACHE_VERSION=v7
-export SYNC_ENABLED=false WORKER_ENABLED=false SYNC_MODE=v1 CATALOG_FILTER_IN_CATALOG=true
+export CATALOG_INDEX_TARGET_VERSION= CATALOG_ACTIVE_VERSION=1 CATALOG_SNAPSHOT_ENABLED=false
+export SYNC_ENABLED=false WORKER_ENABLED=false CATALOG_SYNC_MODE=v1 CATALOG_FILTER_IN_CATALOG=true
 docker compose up -d --no-deps --wait backend
-docker compose up -d --no-deps --wait llm-service
+CATALOG_FILTER_IN_CATALOG=false docker compose up -d --no-deps --wait llm-service
 curl -fsS "$BASE_URL/api/meta"
 curl -fsS "$BASE_URL/api/repos/rank?type=total"
 curl -fsS "$BASE_URL/ai/health"
@@ -130,7 +138,7 @@ Check 3,000 active IDs, no missing favorites, 10 pages without repeats, legacy l
 mysql --login-path=catalog "$DB" -e "SELECT pool_type,track,COUNT(*) FROM repositories WHERE in_catalog=1 GROUP BY pool_type,track; SELECT COUNT(*) FROM favorites f LEFT JOIN repositories r ON r.id=f.repo_id WHERE r.id IS NULL; SELECT name,slug FROM tags WHERE type='language' AND name IN ('C','C++','C#'); SELECT cutover_at,status FROM catalog_batches WHERE catalog_version=2"
 mysql --login-path=catalog "$DB" < deploy/catalog-v2/05_cleanup_after_7d.sql
 mysql --login-path=catalog "$DB" -e "SHOW INDEX FROM tags"
-SYNC_ENABLED=true SYNC_MODE=v2 docker compose up -d --no-deps --wait backend
+SYNC_ENABLED=true CATALOG_SYNC_MODE=v2 docker compose up -d --no-deps --wait backend
 ```
 
 05 checks active batch age, composite uniqueness and c/cpp/csharp backfill. It removes only redundant associations and documents for offline V1 rows without favorites. Repository rows remain for direct links. Index removal uses a separate online DDL operation after commit. Reconcile language Java and topic java after removing the old index. Retire repo_chunks and the offline backup only by a separate reviewed operation after rollback is closed. Persist the approved service configuration in deployment management.

@@ -47,14 +47,18 @@ public class DocumentService {
         this.assembler = assembler;
     }
 
-    public IndexRepoPage listIndexRepos(Long cursor, int limit, String poolType, String track, Boolean inCatalog) {
+    public IndexRepoPage listIndexRepos(Long cursor, int limit, String poolType, String track,
+                                        Boolean inCatalog, Integer targetCatalogVersion) {
         int pageSize = Math.min(Math.max(limit, 1), 500);
         long after = cursor == null ? 0L : cursor;
+        // Approved overlaps keep V1 visibility and may still carry stale V1 archive flags.
+        boolean targeted = targetCatalogVersion != null;
         List<Repository> repos = repositoryMapper.selectList(
-                CatalogFilter.of(poolType, track).query(catalog.visibility(inCatalog))
+                CatalogFilter.of(poolType, track).query(targeted ? null : catalog.visibility(inCatalog))
+                        .eq(targeted, Repository::getCatalogVersion, targetCatalogVersion)
                         .gt(Repository::getId, after)
-                        .eq(Repository::getArchived, 0)
-                        .eq(Repository::getDisabled, 0)
+                        .eq(!targeted, Repository::getArchived, 0)
+                        .eq(!targeted, Repository::getDisabled, 0)
                         .orderByAsc(Repository::getId)
                         .last("LIMIT " + pageSize));
         if (repos.isEmpty()) return new IndexRepoPage(List.of(), null);
@@ -69,7 +73,9 @@ public class DocumentService {
                         repo.getPushedAt(), repo.getReadmeSha(), etags.get(repo.getId()), repo.getDocsIndexedAt(),
                         repo.getLanguage(), repo.getCategory(), repo.getLicense(), repo.getPlatform(),
                         repo.getStars(), repo.getForks(), repo.getLatestReleaseAt(),
-                        repo.getRepoSummary(), repo.getDescription(), repo.getPoolType(), repo.getTrack(),
+                        repo.getRepoSummary(), repo.getDescription(),
+                        assembler.parseTopics(repo.getTopics()), repo.getSizeKb(), Integer.valueOf(1).equals(repo.getArchived()),
+                        repo.getPoolType(), repo.getTrack(),
                         assembler.parseTopics(repo.getTracks()), repo.getSkillKind(), repo.getDifficulty(),
                         repo.getDeployMode(), repo.getLearnScore(), repo.getHasDockerCompose(),
                         !Boolean.FALSE.equals(repo.getInCatalog()), repo.getStarDelta7d(), repo.getStarDelta30d(),
@@ -82,13 +88,15 @@ public class DocumentService {
      * 语言检测回填：返回尚未检测（lang_checked_at 为空）或翻译失败（lang=2）的 README。
      * 由 ingest-worker 定期拉取，翻译成功后回写 content 与 lang。
      */
-    public PendingDocPage listPendingLangDocs(Long cursor, int limit) {
+    public PendingDocPage listPendingLangDocs(Long cursor, int limit, Integer targetCatalogVersion) {
         int pageSize = Math.min(Math.max(limit, 1), 50);
         long after = cursor == null ? 0L : cursor;
         List<RepoDocument> docs = documentMapper.selectList(
                 new LambdaQueryWrapper<RepoDocument>()
                         .eq(RepoDocument::getKind, KIND_README)
-                        .inSql(catalog.filterInCatalog(), RepoDocument::getRepoId,
+                        .apply(targetCatalogVersion != null,
+                                "repo_id IN (SELECT id FROM repositories WHERE catalog_version={0})", targetCatalogVersion)
+                        .inSql(targetCatalogVersion == null && catalog.filterInCatalog(), RepoDocument::getRepoId,
                                 "SELECT id FROM repositories WHERE in_catalog=1")
                         .gt(RepoDocument::getRepoId, after)
                         .isNotNull(RepoDocument::getContent)
@@ -111,7 +119,10 @@ public class DocumentService {
                     return new PendingDocItem(doc.getRepoId(), repo.getFullName(), doc.getSourceUrl(),
                             doc.getSha(), doc.getEtag(), doc.getContent(), doc.getTokenCount(),
                             doc.getLang(), repo.getPushedAt(), repo.getLanguage(), repo.getCategory(),
-                            repo.getLicense(), repo.getPlatform(), repo.getStars());
+                            repo.getLicense(), repo.getPlatform(), repo.getStars(),
+                            repo.getPoolType(), repo.getTrack(), assembler.parseTopics(repo.getTracks()),
+                            repo.getSkillKind(), repo.getDifficulty(), repo.getDeployMode(), repo.getLearnScore(),
+                            repo.getHasDockerCompose(), !Boolean.FALSE.equals(repo.getInCatalog()), repo.getCatalogVersion());
                 })
                 .toList();
         Long nextCursor = docs.get(docs.size() - 1).getRepoId();

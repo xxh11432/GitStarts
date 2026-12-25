@@ -1,7 +1,7 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     # Enable only after switching to the collection with Catalog V2 payloads.
     catalog_filter_in_catalog: bool = False
     catalog_summary_only_pools: str = "trending"
+    catalog_index_target_version: int | None = Field(default=None, ge=1)
     # 低内存部署：向量与 HNSW 落盘，避免集合常驻内存随仓库数增长
     qdrant_on_disk: bool = True
     # Qdrant 查询路径：HNSW 图只有几 MB，pinned 后不再随机读盘
@@ -163,6 +164,18 @@ class Settings(BaseSettings):
 
     # Health probes must stay fast and never fail the request.
     health_timeout_seconds: float = Field(default=1.0, ge=0.1, le=5.0)
+
+    @field_validator("catalog_index_target_version", mode="before")
+    @classmethod
+    def empty_index_target(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def check_shadow_collection(self) -> Self:
+        target = self.catalog_index_target_version
+        if target is not None and self.qdrant_collection != f"repo_chunks_v{target}":
+            raise ValueError(f"Shadow indexing requires QDRANT_COLLECTION=repo_chunks_v{target}")
+        return self
 
 
 @lru_cache

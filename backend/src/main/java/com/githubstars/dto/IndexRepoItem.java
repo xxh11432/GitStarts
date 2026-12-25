@@ -23,6 +23,7 @@ public record IndexRepoItem(
         LocalDateTime latestReleaseAt,
         String repoSummary,
         String description,
+        List<String> topics, Integer sizeKb, Boolean archived,
         String poolType, String track, List<String> tracks, String skillKind, String difficulty,
         String deployMode, Integer learnScore, Boolean hasDockerCompose, Boolean inCatalog,
         Integer starDelta7d, Integer starDelta30d, String deltaSource, Integer catalogVersion) {

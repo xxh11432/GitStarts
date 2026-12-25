@@ -193,8 +193,9 @@ public class InternalController {
             @RequestParam(required = false) String poolType,
             @RequestParam(required = false) String track,
             @RequestParam(required = false) Boolean inCatalog,
+            @RequestParam(required = false) Integer targetCatalogVersion,
             @RequestParam(defaultValue = "100") int limit) {
-        return documentService.listIndexRepos(cursor, limit, poolType, track, inCatalog);
+        return documentService.listIndexRepos(cursor, limit, poolType, track, inCatalog, targetCatalogVersion);
     }
 
     /**
@@ -228,8 +229,9 @@ public class InternalController {
      */
     @GetMapping("/repo-documents/pending")
     public PendingDocPage pendingDocuments(@RequestParam(required = false) Long cursor,
+                                           @RequestParam(required = false) Integer targetCatalogVersion,
                                            @RequestParam(defaultValue = "10") int limit) {
-        return documentService.listPendingLangDocs(cursor, limit);
+        return documentService.listPendingLangDocs(cursor, limit, targetCatalogVersion);
     }
 
     /**

@@ -19,6 +19,7 @@ from app.clients.backend import BackendClient, BackendError
 from app.clients.redis import CacheClient
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from worker.index import index_visible
 from worker.summarize import RepoSummarizer, SummaryError, build_metadata, fallback_summary
 
 logger = structlog.get_logger("summary_backfill")
@@ -117,7 +118,7 @@ async def run_summary_backfill(
             if not items:
                 break
             for item in items:
-                if item.get("inCatalog") is False or item.get("repoSummary"):
+                if not index_visible(settings, item) or item.get("repoSummary"):
                     stats["skipped"] += 1
                     continue
                 try:

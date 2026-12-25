@@ -58,6 +58,7 @@ class BackendClient:
         self._base_url = f"{settings.backend_url.rstrip('/')}/api"
         self._internal_token = settings.internal_token
         self._timeout = settings.backend_timeout_seconds
+        self._index_target = settings.catalog_index_target_version
 
     def _headers(self) -> dict[str, str]:
         headers = {"X-Internal-Token": self._internal_token}
@@ -302,7 +303,7 @@ class BackendClient:
         return await self._request(
             "GET",
             "/internal/index/repos",
-            params={"cursor": cursor, "limit": limit},
+            params={"cursor": cursor, "limit": limit, "targetCatalogVersion": self._index_target},
         )
 
     async def upsert_repo_document(
@@ -352,7 +353,7 @@ class BackendClient:
         return await self._request(
             "GET",
             "/internal/repo-documents/pending",
-            params={"cursor": cursor, "limit": limit},
+            params={"cursor": cursor, "limit": limit, "targetCatalogVersion": self._index_target},
         )
 
     async def mark_indexed(self, repo_ids: list[int]) -> None:

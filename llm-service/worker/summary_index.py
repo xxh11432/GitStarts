@@ -20,7 +20,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.services.embedding import EmbeddingService
 from worker.embed import EmbeddingCache
-from worker.index import index_readme
+from worker.index import index_readme, index_visible
 from worker.pipeline import _repo_payload
 
 logger = structlog.get_logger("summary_index")
@@ -58,7 +58,7 @@ async def run_summary_index_backfill(
                 summary = str(item.get("repoSummary") or "").strip()
                 stats["processed"] += 1
                 try:
-                    if repo_id and item.get("inCatalog") is False:
+                    if repo_id and not index_visible(settings, item):
                         await vector.delete_repo(repo_id)
                         stats["skipped"] += 1
                         continue

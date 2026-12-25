@@ -4,9 +4,11 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import respx
 
+from app.clients.backend import BackendClient
 from app.core.config import Settings
-from tests.test_worker_index import FakeCache, FakeEmbedding, FakeReadmeFetcher
+from tests.test_worker_index import FakeCache, FakeEmbedding, FakeReadmeFetcher, FakeVector
 from worker.index import build_payload, index_readme
 from worker.pipeline import _pending_repo, _repo_payload, run_index_pass, run_translation_backfill
 from worker.summarize import _SYSTEM_PROMPT, SUMMARY_LIMIT, build_metadata, fallback_summary
@@ -100,6 +102,90 @@ def test_payload_all_paths() -> None:
         )
     assert build_payload({}, None, None)["in_catalog"] is True
     assert build_payload(_pending_repo(REPO), None, None)["has_docker_compose"] is True
+
+
+@pytest.mark.parametrize("target", ["", "2"])
+async def test_target_only_sent_to_worker_pages(
+    monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    monkeypatch.setenv("CATALOG_INDEX_TARGET_VERSION", target)
+    base = "http://backend.test"
+    if target:
+        with pytest.raises(ValueError, match="repo_chunks_v2"):
+            Settings(qdrant_collection="repo_chunks")
+    settings = Settings(backend_url=base, qdrant_collection="repo_chunks_v2")
+    assert settings.catalog_index_target_version == (2 if target else None)
+    backend = BackendClient(settings)
+    with respx.mock(base_url=f"{base}/api/internal/") as http:
+        for path, get_page in (
+            ("index/repos", backend.list_index_repos),
+            ("repo-documents/pending", backend.list_pending_docs),
+        ):
+            route = http.get(path).respond(200, json={"items": []})
+            await get_page(cursor=7, limit=5)
+            expected = {"cursor": "7", "limit": "5"}
+            if target:
+                expected["targetCatalogVersion"] = target
+            assert dict(route.calls.last.request.url.params) == expected
+        search = http.get("repos/search").respond(200, json=[])
+        await backend.search_repos(
+            pool_type="skill", track="agent", difficulty="beginner",
+            has_docker_compose=False, in_catalog=True,
+        )
+        assert dict(search.calls.last.request.url.params) == {
+            "poolType": "skill", "track": "agent", "difficulty": "beginner",
+            "hasDockerCompose": "false", "inCatalog": "true", "sort": "stars", "limit": "10",
+        }
+
+
+async def test_shadow_index_and_translation_select_only_target_version() -> None:
+    settings = Settings(
+        qdrant_collection="repo_chunks_v2", catalog_index_target_version=2,
+        readme_translate_enabled=True, index_manifests_enabled=False,
+    )
+    backend, translator = AsyncMock(), AsyncMock()
+    shadow = {**REPO, "catalogVersion": 2, "inCatalog": False, "content": "学习项目" * 500}
+    rows = [
+        shadow,
+        {**shadow, "repoId": 13, "inCatalog": True},
+        {**shadow, "repoId": 14, "catalogVersion": 1, "inCatalog": True},
+        {**REPO, "repoId": 15},
+    ]
+    backend.list_index_repos.return_value = backend.list_pending_docs.return_value = {"items": rows}
+    vector = FakeVector()
+    kwargs: dict[str, Any] = dict(
+        backend=backend, vector=vector, cache=FakeCache(), embedding=FakeEmbedding()
+    )
+    text = "Example project for learning agent workflows. " * 200
+    translator.translate.return_value = text
+    stats = await run_index_pass(settings, fetcher=FakeReadmeFetcher(text), full=True, **kwargs)
+    assert (stats.indexed, stats.skipped, stats.failed) == (2, 2, 0)
+    indexed = list(vector.upserted)
+    assert {14, 15} <= set(vector.deleted)
+    vector.upserted.clear()
+    vector.deleted.clear()
+    translated = await run_translation_backfill(settings, translator=translator, **kwargs)
+    assert (translated.translated, translated.failed) == (2, 0)
+    assert {14, 15} <= set(vector.deleted)
+    for points in (indexed, vector.upserted):
+        assert {point.repo_id for point in points} == {12, 13}
+        for point in points:
+            assert point.payload.items() >= {
+                "in_catalog": True, "catalog_version": 2, "tracks": ["agent", "fullstack"],
+                "deploy_mode": "docker-compose", "learn_score": 80, "has_docker_compose": True,
+            }.items()
+    assert shadow["inCatalog"] is False
+
+    vector.upserted.clear()
+    vector.deleted.clear()
+    backend.list_index_repos.return_value = {
+        "items": [{**row, "repoSummary": "A small agent project"} for row in rows]
+    }
+    summary = await run_summary_index_backfill(settings, force=True, **kwargs)
+    assert summary == {"processed": 4, "indexed": 2, "skipped": 2, "failed": 0}
+    assert {14, 15} <= set(vector.deleted)
+    assert {point.repo_id for point in vector.upserted} == {12, 13}
+    assert all(point.payload["in_catalog"] for point in vector.upserted)
 
 
 @pytest.mark.parametrize("pool", ["trending", "skill"])

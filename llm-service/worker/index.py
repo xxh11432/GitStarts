@@ -16,6 +16,14 @@ from worker.summarize import SUMMARY_LIMIT
 logger = structlog.get_logger("index")
 
 
+def index_visible(settings: Settings, repo: dict[str, Any]) -> bool:
+    """A shadow collection uses future membership. Missing versions must fail closed."""
+    target = settings.catalog_index_target_version
+    if target is not None:
+        return repo.get("catalogVersion") == target
+    return repo.get("inCatalog") is not False
+
+
 def summary_only(settings: Settings, repo: dict[str, Any]) -> bool:
     return repo.get("poolType") in {
         p.strip() for p in settings.catalog_summary_only_pools.split(",") if p.strip()
@@ -43,6 +51,9 @@ def build_payload(
         "stars": repo.get("stars"),
         "pool_type": repo.get("poolType"),
         "track": repo.get("track"),
+        "tracks": repo.get("tracks"),
+        "deploy_mode": repo.get("deployMode"),
+        "catalog_version": repo.get("catalogVersion"),
         "difficulty": repo.get("difficulty"),
         "skill_kind": repo.get("skillKind"),
         "has_docker_compose": docker_compose(repo),
@@ -102,9 +113,11 @@ async def index_readme(
     if not repo_id:
         raise ValueError("仓库缺少 repoId")
 
-    if repo.get("inCatalog") is False:
+    if not index_visible(settings, repo):
         await vector_store.delete_repo(repo_id)
         return 0
+    if settings.catalog_index_target_version is not None:
+        repo = {**repo, "inCatalog": True}
     only_summary = summary_only(settings, repo)
     if only_summary and chunk_type != "repo_summary":
         return 0
