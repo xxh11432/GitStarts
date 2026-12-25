@@ -1,0 +1,13 @@
+{
+  "selfhosted": "self-hosted",
+  "ai-agent": "ai-agents",
+  "agents": "ai-agents",
+  "agent": "ai-agents",
+  "golang": "go",
+  "nextjs": "next-js",
+  "nodejs": "node-js",
+  "model-context-protocol": "mcp",
+  "claude-skills": "agent-skills",
+  "claude-code-skill": "agent-skills",
+  "agent-skill": "agent-skills"
+}
