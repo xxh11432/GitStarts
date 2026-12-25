@@ -31,7 +31,7 @@ class AuthScopeTest {
         var response = advice.handle(new RuntimeException("private provider failure"));
         assertEquals(503, response.getStatusCode().value());
         assertFalse(Objects.requireNonNull(response.getBody()).toString().contains("private"));
-        assertEquals("60", advice.handle(AuthFailure.sms(60)).getHeaders().getFirst("Retry-After"));
+        assertEquals("60", advice.handle(AuthFailure.email(60)).getHeaders().getFirst("Retry-After"));
         assertEquals("1", advice.handle(AuthFailure.limited(0)).getHeaders().getFirst("Retry-After"));
     }
 }

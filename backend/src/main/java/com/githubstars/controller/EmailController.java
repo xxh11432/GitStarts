@@ -2,7 +2,7 @@ package com.githubstars.controller;
 
 import com.githubstars.auth.AuthScope;
 import com.githubstars.auth.MobileLogin;
-import com.githubstars.auth.PhoneChallenges;
+import com.githubstars.auth.EmailChallenges;
 import com.githubstars.security.BusinessPrincipal;
 import com.githubstars.service.IdentityService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,8 +15,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-public class PhoneController {
-    public record Send(String phoneE164) {
+public class EmailController {
+    public record Send(String email) {
         @Override public String toString() { return "Send"; }
     }
     public record Verify(String challengeId, String code) {
@@ -26,46 +26,46 @@ public class PhoneController {
         @Override public String toString() { return "Register"; }
     }
 
-    private final PhoneChallenges challenges;
+    private final EmailChallenges challenges;
     private final MobileLogin login;
     private final IdentityService identities;
 
-    public PhoneController(PhoneChallenges challenges, MobileLogin login, IdentityService identities) {
+    public EmailController(EmailChallenges challenges, MobileLogin login, IdentityService identities) {
         this.challenges = challenges;
         this.login = login;
         this.identities = identities;
     }
 
-    @PostMapping("/auth/phone/send")
+    @PostMapping("/auth/email/send")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public PhoneChallenges.Sent send(@RequestBody Send body, @AuthenticationPrincipal BusinessPrincipal principal,
+    public EmailChallenges.Sent send(@RequestBody Send body, @AuthenticationPrincipal BusinessPrincipal principal,
                                      HttpServletRequest request) {
-        return challenges.send(body.phoneE164(), AuthScope.login(principal, request), request.getRemoteAddr());
+        return challenges.send(body.email(), AuthScope.login(principal, request), request.getRemoteAddr());
     }
 
-    @PostMapping("/auth/phone/verify")
+    @PostMapping("/auth/email/verify")
     public MobileLogin.Reply verify(@RequestBody Verify body, @AuthenticationPrincipal BusinessPrincipal principal,
                                     HttpServletRequest request, HttpServletResponse response) {
         var scope = AuthScope.login(principal, request);
         return login.verified(challenges.verify(body.challengeId(), body.code(), scope), scope, request, response);
     }
 
-    @PostMapping("/auth/phone/register")
+    @PostMapping("/auth/email/register")
     @ResponseStatus(HttpStatus.CREATED)
     public MobileLogin.Reply register(@RequestBody Register body, @AuthenticationPrincipal BusinessPrincipal principal,
                                       HttpServletRequest request, HttpServletResponse response) {
-        return login.register("phone", body.registrationTicket(), AuthScope.login(principal, request), request, response);
+        return login.register("email", body.registrationTicket(), AuthScope.login(principal, request), request, response);
     }
 
-    @PostMapping("/account/phone/send")
+    @PostMapping("/account/email/send")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public PhoneChallenges.Sent sendForBinding(@RequestBody Send body,
+    public EmailChallenges.Sent sendForBinding(@RequestBody Send body,
                                                @AuthenticationPrincipal BusinessPrincipal principal,
                                                HttpServletRequest request) {
-        return challenges.send(body.phoneE164(), AuthScope.bind(principal, request), request.getRemoteAddr());
+        return challenges.send(body.email(), AuthScope.bind(principal, request), request.getRemoteAddr());
     }
 
-    @PostMapping("/account/phone/bind")
+    @PostMapping("/account/email/bind")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void bind(@RequestBody Verify body, @AuthenticationPrincipal BusinessPrincipal principal,
                      HttpServletRequest request) {

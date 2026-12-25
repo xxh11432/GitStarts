@@ -75,7 +75,7 @@ rank = 加权 rerank 分数
 
 ## 当前进度
 
-- **Android 05** 手机号和微信登录与网页绑定已完成本机隔离测试，真实供应商仍待配置。详见[接口与测试](deploy/mobile-auth.md)。
+- **Android 05** GitHub OAuth、邮箱验证码登录与网页邮箱绑定已完成本机隔离测试，真实供应商仍待配置。详见[接口与测试](deploy/mobile-auth.md)。
 - **Android 02** 已加入多身份映射。部署前先按[身份迁移说明](deploy/android-identities.md)执行幂等建表与 GitHub 回填。
 
 **已实现**
@@ -266,9 +266,8 @@ uv run python -m worker
 | `SYNC_APPLICATION_BATCH` / `SYNC_APPLICATION_TOPIC_BATCH` | 新增名额优先给可落地成品的条数（默认 1000）/ 单个应用形态 topic 上限（默认 200） |
 | `SYNC_ACTIVE_DAYS` / `SYNC_LANGUAGE_BATCH` | 活跃判定天数（默认 90）/ 每种语言补齐上限（默认 100） |
 | `SYNC_RELEASE_REFRESH` | 每日 Release 刷新上限（默认 2000） |
-| `WECHAT_MOBILE_APP_ID` / `WECHAT_MOBILE_APP_SECRET` | 微信开放平台移动应用，AppSecret 仅在 backend 注入。AppID 必须与 Android 签名和包名对应 |
-| `TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` | 仅 backend 使用的受限 SMS 发送凭据 |
-| `TENCENTCLOUD_SMS_SDK_APP_ID` / `TENCENTCLOUD_SMS_SIGN_NAME` / `TENCENTCLOUD_SMS_TEMPLATE_ID` / `TENCENTCLOUD_SMS_REGION` | 已审核的短信应用、签名、模板和地域，缺失则不发送 |
+| `MOBILE_GITHUB_CLIENT_ID` / `MOBILE_GITHUB_CLIENT_SECRET` / `MOBILE_GITHUB_REDIRECT_URI` | Android 专用 GitHub OAuth App，回调按包名配置，见[移动登录](deploy/mobile-auth.md) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | 发信服务器、端口（默认 587）、账号、授权密码、发件地址，要求 STARTTLS |
 | `IDENTITY_LOOKUP_KEY` / `IDENTITY_DATA_KEY` | 仅 backend 使用，两把不同的 Base64 编码 32 字节随机密钥。分别用于移动身份查找与加密，缺失时禁用移动身份入口 |
 | `AUTH_GITHUB_CLIENT_ID` / `AUTH_GITHUB_CLIENT_SECRET` | GitHub OAuth App 凭据；回调地址填 `http://<host>/api/auth/github/callback` |
 | `AUTH_GITHUB_REDIRECT_URI` / `APP_FRONTEND_URL` | 回调地址与登录成功后的前端回跳地址 |

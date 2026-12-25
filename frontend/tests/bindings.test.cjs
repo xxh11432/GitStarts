@@ -39,7 +39,7 @@ const fill = (id, value) => act(async () => {
   field.dispatchEvent(new window.Event('input', { bubbles: true }));
 });
 
-test('changes discard old challenges, cancel is local, pairing needs explicit confirmation', async () => {
+test('changes discard old challenges, cancel is local, email binding needs explicit confirmation', async () => {
   const root = createRoot(document.getElementById('root'));
   let writes = 0;
   let recent = true;
@@ -50,28 +50,24 @@ test('changes discard old challenges, cancel is local, pairing needs explicit co
     if (url.endsWith('/auth/csrf')) return Response.json({ token: crypto.randomUUID() });
     if (url.endsWith('/identities')) return Response.json({ recent, providers });
     assert.ok(init.headers.get('X-XSRF-TOKEN'));
-    if (url.endsWith('/phone/send')) return Response.json({
+    if (url.endsWith('/email/send')) return Response.json({
       challengeId: crypto.randomUUID(), expiresIn: 300, retryAfter: 60,
     });
-    if (url.endsWith('/phone/bind')) return Response.json({}, { status: 409 });
-    if (url.endsWith('/pair/start')) return Response.json({
-      pairingCode: 'X'.repeat(12), expiresIn: 300,
-    });
-    if (url.endsWith('/pair/confirm')) {
-      writes++;
-      providers.push('wechat');
+    if (url.endsWith('/email/bind')) {
+      if (writes++ === 0) return Response.json({}, { status: 409 });
+      providers.push('email');
       return new Response(null, { status: 204 });
     }
     throw Error('Unexpected request');
   };
   try {
     await act(async () => root.render(createElement(Page)));
-    await click('绑定手机号');
+    await click('绑定邮箱');
     assert.ok(button('获取验证码').disabled);
-    await fill('bind-phone', '13' + '0'.repeat(9));
+    await fill('bind-email', 'demo@example.org');
     await click('获取验证码');
     assert.ok(document.getElementById('bind-code'));
-    await fill('bind-phone', '13' + '1'.repeat(9));
+    await fill('bind-email', 'other@example.org');
     assert.equal(document.getElementById('bind-code'), null);
     await click('获取验证码');
     await fill('bind-code', '0'.repeat(6));
@@ -80,17 +76,19 @@ test('changes discard old challenges, cancel is local, pairing needs explicit co
     const before = calls.length;
     await click('取消');
     assert.equal(calls.length, before);
-    await click('绑定微信');
-    await click('生成配对码');
+    await click('绑定邮箱');
+    await fill('bind-email', 'next@example.org');
+    await click('获取验证码');
     assert.ok(button('确认绑定').disabled);
-    await fill('bind-proof', 'Y'.repeat(12));
-    assert.equal(writes, 0);
-    await click('确认绑定');
+    await fill('bind-code', '012345');
     assert.equal(writes, 1);
-    assert.equal(button('绑定微信'), undefined);
+    await click('确认绑定');
+    assert.equal(writes, 2);
+    assert.equal(button('绑定邮箱'), undefined);
+    providers.pop();
     recent = false;
     await click('刷新状态');
-    assert.ok(button('绑定手机号').disabled);
+    assert.ok(button('绑定邮箱').disabled);
     assert.ok(document.querySelector('a').getAttribute('href').startsWith('/api/auth/github/login'));
   } finally {
     await act(async () => root.unmount());

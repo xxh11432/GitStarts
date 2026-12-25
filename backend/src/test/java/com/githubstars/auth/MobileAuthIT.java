@@ -61,6 +61,7 @@ class MobileAuthIT {
     }
 
     private static HttpServer oauth;
+    private static final AtomicReference<String> EXPECTED_CHALLENGE = new AtomicReference<>();
     private static final AtomicReference<String> GITHUB_ID = new AtomicReference<>("7001");
 
     @DynamicPropertySource
@@ -68,6 +69,19 @@ class MobileAuthIT {
         oauth = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         oauth.createContext("/", exchange -> {
             var mapper = new ObjectMapper();
+            if (exchange.getRequestURI().getPath().equals("/token")) {
+                String form = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                if (form.contains("client_id=test-client")) {
+                    String verifier = java.util.Arrays.stream(form.split("&"))
+                            .filter(v -> v.startsWith("code_verifier=")).map(v -> v.substring("code_verifier=".length()))
+                            .findFirst().orElse("");
+                    if (verifier.isEmpty() || !validChallenge(verifier)) {
+                        exchange.sendResponseHeaders(400, -1);
+                        exchange.close();
+                        return;
+                    }
+                }
+            }
             byte[] body = exchange.getRequestURI().getPath().equals("/token")
                     ? mapper.writeValueAsBytes(Map.of("access_token", UUID.randomUUID().toString(),
                             "token_type", "bearer", "scope", "read:user"))
@@ -78,11 +92,25 @@ class MobileAuthIT {
             try (var stream = exchange.getResponseBody()) { stream.write(body); }
         });
         oauth.start();
+        registry.add("app.mobile-github.client-id", () -> "test-client");
+        registry.add("app.mobile-github.client-secret", () -> "test-secret");
+        registry.add("app.mobile-github.redirect-uri", () -> "cn.gitstars.app.debug://oauth/github");
         String host = "http://127.0.0.1:" + oauth.getAddress().getPort();
         String prefix = "spring.security.oauth2.client.provider.github.";
         registry.add(prefix + "authorization-uri", () -> host + "/authorize");
         registry.add(prefix + "token-uri", () -> host + "/token");
         registry.add(prefix + "user-info-uri", () -> host + "/user");
+    }
+
+    private static boolean validChallenge(String verifier) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+                    .equals(EXPECTED_CHALLENGE.get());
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
     }
 
     @AfterAll static void release() { if (oauth != null) oauth.stop(0); }
@@ -93,28 +121,26 @@ class MobileAuthIT {
     @Autowired FindByIndexNameSessionRepository<?> sessions;
     @Autowired AccountService accounts;
     @Autowired TransactionTemplate transactions;
-    @Autowired PhoneChallenges phone;
+    @Autowired EmailChallenges email;
     @Autowired IdentityProtection protection;
     @Autowired AuthTokens tokens;
     @LocalServerPort int port;
-    @MockitoBean SmsSender sms;
-    @MockitoBean WechatClient wechat;
+    @MockitoBean EmailSender mailer;
     private final AtomicReference<String> last = new AtomicReference<>();
     private static final String PREFIX = "gs:{mobile-auth}:";
 
     @BeforeEach void setup() {
-        when(wechat.appId()).thenReturn("mobile");
-        when(sms.configured()).thenReturn(true);
-        when(sms.send(anyString(), anyString(), eq(5))).thenAnswer(call -> {
+        when(mailer.configured()).thenReturn(true);
+        when(mailer.send(anyString(), anyString(), eq(5))).thenAnswer(call -> {
             last.set(call.getArgument(1));
-            return SmsSender.Result.ACCEPTED;
+            return EmailSender.Result.ACCEPTED;
         });
     }
 
-    private String number(int suffix) { return "+86" + "13" + String.format(java.util.Locale.ROOT, "%09d", suffix); }
+    private String address(int suffix) { return "dev+" + suffix + "@example.org"; }
 
     private void resetCooldown(String value) {
-        redis.delete(PREFIX + "cool:" + protection.phone(value).uid());
+        redis.delete(PREFIX + "cool:" + protection.email(value).uid());
     }
 
     private final class Browser {
@@ -132,7 +158,7 @@ class MobileAuthIT {
             }
             var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(expected, response.statusCode(), path);
-            if (path.startsWith("/auth/phone/")) {
+            if (path.startsWith("/auth/email/")) {
                 assertTrue(response.headers().firstValue("cache-control").orElse("").contains("no-store"));
             }
             return response.body().isBlank() ? json.createObjectNode() : json.readTree(response.body());
@@ -171,12 +197,12 @@ class MobileAuthIT {
                     .filter(c -> c.getName().equals("GS_SESSION")).findFirst().orElseThrow().getValue();
         }
 
-        JsonNode send(String number) throws Exception {
-            return request("/auth/phone/send", Map.of("phoneE164", number), 202);
+        JsonNode send(String address) throws Exception {
+            return request("/auth/email/send", Map.of("email", address), 202);
         }
 
-        Map<String, String> challenge(String number) throws Exception {
-            JsonNode sent = send(number);
+        Map<String, String> challenge(String address) throws Exception {
+            JsonNode sent = send(address);
             assertEquals(300, sent.path("expiresIn").asInt());
             assertTrue(sent.path("retryAfter").asInt() > 0);
             assertEquals(3, sent.size());
@@ -185,47 +211,47 @@ class MobileAuthIT {
 
         String ticket(String value) throws Exception {
             csrf();
-            JsonNode unbound = request("/auth/phone/verify", challenge(value), 200);
+            JsonNode unbound = request("/auth/email/verify", challenge(value), 200);
             assertEquals("registration_required", unbound.get("status").asText());
             return unbound.path("registrationTicket").asText();
         }
     }
 
     @Test void csrfCooldownConfirmationSessionRotationAndBoundLogin() throws Exception {
-        String value = number(1);
+        String value = address(1);
         Browser a = new Browser();
-        a.request("/auth/phone/send", Map.of("phoneE164", value), 403);
-        verifyNoInteractions(sms);
+        a.request("/auth/email/send", Map.of("email", value), 403);
+        verifyNoInteractions(mailer);
         String ticket = a.ticket(value);
         String anonymous = a.session();
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM user_identities WHERE provider_uid=?",
-                Integer.class, protection.phone(value).uid()));
+                Integer.class, protection.email(value).uid()));
         a.request("/auth/me", null, 401);
-        var limited = a.request("/auth/phone/send", Map.of("phoneE164", value), 429);
+        var limited = a.request("/auth/email/send", Map.of("email", value), 429);
         assertTrue(limited.get("retryAfter").asInt() > 0);
         var registration = Map.of("registrationTicket", ticket);
         Browser b = new Browser();
         b.csrf();
-        b.request("/auth/phone/register", registration, 400);
-        a.request("/auth/phone/register", registration, 201);
+        b.request("/auth/email/register", registration, 400);
+        a.request("/auth/email/register", registration, 201);
         assertFalse(anonymous.equals(a.session()));
         a.csrf();
         long owner = a.request("/auth/me", null, 200).path("id").asLong();
         assertTrue(owner > 0);
-        a.request("/account/phone/send", Map.of("phoneE164", value), 429);
+        a.request("/account/email/send", Map.of("email", value), 429);
         a.request("/auth/logout", Map.of(), 200);
         a.csrf();
-        a.request("/auth/phone/register", registration, 400);
+        a.request("/auth/email/register", registration, 400);
         a.request("/auth/me", null, 401);
         resetCooldown(value);
         var body = b.challenge(value);
-        assertEquals("authenticated", b.request("/auth/phone/verify", body, 200).get("status").asText());
+        assertEquals("authenticated", b.request("/auth/email/verify", body, 200).get("status").asText());
         assertEquals(owner, b.request("/auth/me", null, 200).path("id").asLong());
     }
 
     @Test void onlyOneConcurrentVerificationCanWin() throws Exception {
         var scope = new AuthScope(null, tokens.opaque());
-        String id = phone.send(number(2), scope, "local").challengeId();
+        String id = email.send(address(2), scope, "local").challengeId();
         String code = last.get();
         var pool = Executors.newFixedThreadPool(8);
         try {
@@ -233,7 +259,7 @@ class MobileAuthIT {
             List<Future<Boolean>> attempts = new ArrayList<>();
             for (int i = 0; i < 8; i++) attempts.add(pool.submit(() -> {
                 start.await();
-                try { return phone.verify(id, code, scope) != null; }
+                try { return email.verify(id, code, scope) != null; }
                 catch (AuthFailure expected) { assertEquals(400, expected.status()); return false; }
             }));
             start.countDown();
@@ -246,59 +272,59 @@ class MobileAuthIT {
     }
 
     @Test void purposeAccountSessionExpiryAttemptsAndSupersession() {
-        String value = number(3);
+        String value = address(3);
         String session = tokens.opaque();
         var binding = new AuthScope(41L, session);
-        String first = phone.send(value, binding, "local").challengeId();
+        String first = email.send(value, binding, "local").challengeId();
         for (var wrong : List.of(new AuthScope(42L, session), new AuthScope(41L, tokens.opaque()),
                 new AuthScope(null, session))) {
-            assertThrows(AuthFailure.class, () -> phone.verify(first, last.get(), wrong));
+            assertThrows(AuthFailure.class, () -> email.verify(first, last.get(), wrong));
         }
         String original = last.get();
         resetCooldown(value);
-        String second = phone.send(value, binding, "local").challengeId();
-        assertThrows(AuthFailure.class, () -> phone.verify(first, original, binding));
+        String second = email.send(value, binding, "local").challengeId();
+        assertThrows(AuthFailure.class, () -> email.verify(first, original, binding));
         String bad = last.get().startsWith("0") ? "1" + last.get().substring(1) : "0" + last.get().substring(1);
-        for (int i = 0; i < 5; i++) assertThrows(AuthFailure.class, () -> phone.verify(second, bad, binding));
-        assertThrows(AuthFailure.class, () -> phone.verify(second, last.get(), binding));
+        for (int i = 0; i < 5; i++) assertThrows(AuthFailure.class, () -> email.verify(second, bad, binding));
+        assertThrows(AuthFailure.class, () -> email.verify(second, last.get(), binding));
         resetCooldown(value);
-        String expired = phone.send(value, binding, "local").challengeId();
-        redis.expire(PREFIX + "sms:" + tokens.handle("challenge", expired), Duration.ZERO);
-        assertThrows(AuthFailure.class, () -> phone.verify(expired, last.get(), binding));
+        String expired = email.send(value, binding, "local").challengeId();
+        redis.expire(PREFIX + "email:" + tokens.handle("challenge", expired), Duration.ZERO);
+        assertThrows(AuthFailure.class, () -> email.verify(expired, last.get(), binding));
         resetCooldown(value);
-        String valid = phone.send(value, binding, "local").challengeId();
-        assertEquals("phone", phone.verify(valid, last.get(), binding).provider());
-        assertThrows(AuthFailure.class, () -> phone.verify(valid, last.get(), binding));
+        String valid = email.send(value, binding, "local").challengeId();
+        assertEquals("email", email.verify(valid, last.get(), binding).provider());
+        assertThrows(AuthFailure.class, () -> email.verify(valid, last.get(), binding));
     }
 
     @Test void registrationConflictAndTicketReplayNeverCreateAnotherUser() throws Exception {
-        String number = number(4);
+        String address = address(4);
         Browser first = new Browser();
         Browser second = new Browser();
-        String t1 = first.ticket(number);
-        resetCooldown(number);
-        String t2 = second.ticket(number);
-        first.request("/auth/phone/register", Map.of("registrationTicket", t1), 201);
+        String t1 = first.ticket(address);
+        resetCooldown(address);
+        String t2 = second.ticket(address);
+        first.request("/auth/email/register", Map.of("registrationTicket", t1), 201);
         var input = Map.of("registrationTicket", t2);
-        second.request("/auth/phone/register", input, 409);
-        second.request("/auth/phone/register", input, 400);
+        second.request("/auth/email/register", input, 409);
+        second.request("/auth/email/register", input, 400);
         second.request("/auth/me", null, 401);
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM user_identities WHERE provider_uid=?",
-                Integer.class, protection.phone(number).uid()));
+                Integer.class, protection.email(address).uid()));
     }
 
     @Test void throttlesEachAxisAndMaintainsTheOldChallengeWhenResendFails() {
         var scope = new AuthScope(null, tokens.opaque());
-        var value = number(29);
+        var value = address(29);
         String source = "isolated-source";
-        var first = phone.send(value, scope, source);
+        var first = email.send(value, scope, source);
         String oldCode = last.get();
         resetCooldown(value);
-        when(sms.send(eq(value), anyString(), eq(5))).thenReturn(SmsSender.Result.UNKNOWN);
-        assertThrows(AuthFailure.class, () -> phone.send(value, scope, source));
-        assertEquals("phone", phone.verify(first.challengeId(), oldCode, scope).provider());
+        when(mailer.send(eq(value), anyString(), eq(5))).thenReturn(EmailSender.Result.UNKNOWN);
+        assertThrows(AuthFailure.class, () -> email.send(value, scope, source));
+        assertEquals("email", email.verify(first.challengeId(), oldCode, scope).provider());
         resetCooldown(value);
-        var limits = Map.of("number:" + protection.phone(value).uid(), "5",
+        var limits = Map.of("address:" + protection.email(value).uid(), "5",
                 "source:" + tokens.tag("source", source), "20",
                 "device:" + tokens.tag("device-session", scope.sessionId()), "10",
                 "minute", "100", "day", "3000");
@@ -307,7 +333,7 @@ class MobileAuthIT {
             String previous = redis.opsForValue().get(key);
             try {
                 redis.opsForValue().set(key, limit, Duration.ofSeconds(90));
-                var failure = assertThrows(AuthFailure.class, () -> phone.send(value, scope, source));
+                var failure = assertThrows(AuthFailure.class, () -> email.send(value, scope, source));
                 assertEquals(429, failure.status());
                 assertTrue(failure.retryAfter() > 60);
             } finally {
@@ -315,95 +341,73 @@ class MobileAuthIT {
                 else redis.opsForValue().set(key, previous, Duration.ofSeconds(90));
             }
         });
-        verify(sms, times(2)).send(eq(value), anyString(), eq(5));
+        verify(mailer, times(2)).send(eq(value), anyString(), eq(5));
     }
 
-    @Test void signedInBindingDoesNotReplaceAnExistingPhone() throws Exception {
+    @Test void signedInBindingDoesNotReplaceAnExistingEmail() throws Exception {
         Browser browser = new Browser();
-        var registration = Map.of("registrationTicket", browser.ticket(number(30)));
-        browser.request("/auth/phone/register", registration, 201);
+        var registration = Map.of("registrationTicket", browser.ticket(address(30)));
+        browser.request("/auth/email/register", registration, 201);
         browser.csrf();
         var owner = browser.request("/auth/me", null, 200).path("id").asLong();
-        var sent = browser.request("/account/phone/send", Map.of("phoneE164", number(31)), 202);
+        var sent = browser.request("/account/email/send", Map.of("email", address(31)), 202);
         var body = Map.of("challengeId", sent.path("challengeId").asText(), "code", last.get());
-        browser.request("/account/phone/bind", body, 409);
-        browser.request("/account/phone/bind", body, 400);
-        assertTrue(protection.phone(number(30)).uid().equals(db.queryForObject(
-                "SELECT provider_uid FROM user_identities WHERE user_id=? AND provider='phone'", String.class, owner)));
+        browser.request("/account/email/bind", body, 409);
+        browser.request("/account/email/bind", body, 400);
+        assertTrue(protection.email(address(30)).uid().equals(db.queryForObject(
+                "SELECT provider_uid FROM user_identities WHERE user_id=? AND provider='email'", String.class, owner)));
     }
 
-    private String startWechat(Browser browser, boolean binding) throws Exception {
-        return browser.request((binding ? "/account" : "/auth") + "/wechat/start", Map.of(), 200)
-                .get("state").asText();
+    private Map<String, String> grant(Browser app) throws Exception {
+        var start = app.request("/auth/github/start", Map.of(), 200);
+        assertEquals("cn.gitstars.app.debug://oauth/github", start.path("redirectUri").asText());
+        assertEquals(43, start.path("codeChallenge").asText().length());
+        assertEquals(5, start.size());
+        EXPECTED_CHALLENGE.set(start.path("codeChallenge").asText());
+        return Map.of("state", start.get("state").asText(), "code", tokens.opaque());
     }
 
-    @Test void wechatWrongSessionStateReplayAndExplicitRegistration() throws Exception {
-        var guest = new Browser();
-        var other = new Browser();
-        guest.csrf();
+    @Test void githubRequiresOriginalSessionAndExplicitRegistration() throws Exception {
+        Browser app = new Browser(), other = new Browser();
+        app.request("/auth/github/start", Map.of(), 403);
+        app.csrf();
         other.csrf();
-        String open = tokens.opaque();
-        when(wechat.exchange(anyString())).thenReturn(open);
-        String state = startWechat(guest, false);
-        String code = tokens.opaque();
-        var body = Map.of("code", code, "state", state);
-        other.request("/auth/wechat/exchange", body, 400);
-        guest.request("/auth/wechat/exchange", Map.of("code", code, "state", tokens.opaque()), 400);
-        verify(wechat, never()).exchange(anyString());
-        var response = guest.request("/auth/wechat/exchange", body, 200);
-        assertEquals("registration_required", response.get("status").asText());
-        assertFalse(response.toString().contains(open));
-        assertEquals(2, response.size());
-        guest.request("/auth/me", null, 401);
-        guest.request("/auth/wechat/exchange", body, 400);
-        guest.request("/auth/wechat/exchange", Map.of("code", code, "state", startWechat(guest, false)), 400);
-        verify(wechat, times(1)).exchange(anyString());
-        var ticket = Map.of("registrationTicket", response.get("registrationTicket").asText());
-        guest.request("/auth/phone/register", ticket, 400);
-        other.request("/auth/wechat/register", ticket, 400);
-        guest.request("/auth/wechat/register", ticket, 201);
-        var user = guest.request("/auth/me", null, 200).path("id").asLong();
-        var login = other.request("/auth/wechat/exchange",
-                Map.of("state", startWechat(other, false), "code", tokens.opaque()), 200);
-        assertEquals("authenticated", login.get("status").asText());
-        assertEquals(1, login.size());
-        assertEquals(user, other.request("/auth/me", null, 200).path("id").asLong());
+        GITHUB_ID.set("9103");
+        var input = grant(app);
+        String original = app.session();
+        other.request("/auth/github/exchange", input, 400);
+        var result = app.request("/auth/github/exchange", input, 200);
+        assertEquals("registration_required", result.path("status").asText());
+        app.request("/auth/me", null, 401);
+        app.request("/auth/github/exchange", input, 400);
+        app.request("/auth/github/exchange", Map.of("state", grant(app).get("state"), "code", input.get("code")), 400);
+        var ticket = Map.of("registrationTicket", result.path("registrationTicket").asText());
+        app.request("/auth/email/register", ticket, 400);
+        other.request("/auth/github/register", ticket, 400);
+        app.request("/auth/github/register", ticket, 201);
+        assertNotEquals(original, app.session());
+        assertEquals(other.github("9103"), app.request("/auth/me", null, 200).path("id").asLong());
     }
 
-    @Test void wechatBindingRequiresOriginalAccountAndRejectsConflicts() throws Exception {
-        var first = new Browser();
-        var second = new Browser();
-        var guest = new Browser();
-        guest.csrf();
-        first.request("/auth/phone/register", Map.of("registrationTicket", first.ticket(number(51))), 201);
-        second.request("/auth/phone/register", Map.of("registrationTicket", second.ticket(number(52))), 201);
-        first.csrf();
-        second.csrf();
-        var user = first.request("/auth/me", null, 200).path("id").asLong();
-        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
-        var input = Map.of("state", startWechat(first, true), "code", tokens.opaque());
-        guest.request("/auth/wechat/exchange", input, 400);
-        second.request("/account/wechat/bind", input, 400);
-        first.request("/account/wechat/bind", input, 204);
-        second.request("/account/wechat/bind",
-                Map.of("state", startWechat(second, true), "code", tokens.opaque()), 409);
-        guest.request("/auth/wechat/exchange",
-                Map.of("state", startWechat(guest, false), "code", tokens.opaque()), 200);
-        assertEquals(user, guest.request("/auth/me", null, 200).path("id").asLong());
+    @Test void githubRejectsIncorrectVerifierWithoutOpeningASession() throws Exception {
+        Browser app = new Browser();
+        app.csrf();
+        var input = grant(app);
+        EXPECTED_CHALLENGE.set(tokens.opaque());
+        app.request("/auth/github/exchange", input, 503);
+        app.request("/auth/github/exchange", input, 400);
+        app.request("/auth/me", null, 401);
     }
 
-    @Test void providerTimeoutOrExpiryCannotBeReplayed() throws Exception {
-        Browser browser = new Browser();
-        browser.csrf();
-        String stale = startWechat(browser, false);
-        redis.expire(PREFIX + "wechat-state:" + tokens.handle("state", stale), Duration.ZERO);
-        browser.request("/auth/wechat/exchange", Map.of("code", tokens.opaque(), "state", stale), 400);
-        when(wechat.exchange(anyString())).thenThrow(AuthFailure.wechat());
-        var input = Map.of("state", startWechat(browser, false), "code", tokens.opaque());
-        browser.request("/auth/wechat/exchange", input, 503);
-        browser.request("/auth/wechat/exchange", input, 400);
-        verify(wechat, times(1)).exchange(anyString());
-        browser.request("/auth/me", null, 401);
+    @Test void expiredGithubStateAndRetiredRoutesCannotLogin() throws Exception {
+        Browser app = new Browser();
+        app.csrf();
+        var input = grant(app);
+        redis.delete(PREFIX + "github:state:" + tokens.handle("state", input.get("state")));
+        app.request("/auth/github/exchange", input, 400);
+        for (String path : List.of("/auth/phone/send", "/auth/wechat/start", "/auth/wechat/pair/start")) {
+            app.request(path, Map.of(), 401);
+        }
     }
 
     @Test void githubWebBindingsPreserveOwnerAndDataOnBothMobileChannels() throws Exception {
@@ -415,41 +419,28 @@ class MobileAuthIT {
         db.update("INSERT INTO favorites(user_id,repo_id,full_name) VALUES (?,71,'demo/notes')", owner);
         db.update("INSERT INTO conversations(user_id,mode,title) VALUES (?,'chat','demo')", owner);
         db.update("INSERT INTO usage_daily(user_id,day,chat_count) VALUES (?,CURRENT_DATE,3)", owner);
-        String phone = number(70);
-        var sent = web.request("/account/phone/send", Map.of("phoneE164", phone), 202);
-        web.request("/account/phone/bind", Map.of("challengeId", sent.get("challengeId").asText(),
+        String email = address(70);
+        var sent = web.request("/account/email/send", Map.of("email", email), 202);
+        web.request("/account/email/bind", Map.of("challengeId", sent.get("challengeId").asText(),
                 "code", last.get()), 204);
-        resetCooldown(phone);
+        resetCooldown(email);
         app.csrf();
-        app.request("/auth/phone/verify", app.challenge(phone), 200);
+        app.request("/auth/email/verify", app.challenge(email), 200);
         assertEquals(owner, app.request("/auth/me", null, 200).get("id").asLong());
         assertTrue(app.request("/favorites/status?fullName=demo%2Fnotes", null, 200).get("favorited").asBoolean());
         assertEquals(1, app.request("/conversations", null, 200).get("total").asInt());
         assertEquals(web.request("/quota", null, 200), app.request("/quota", null, 200));
-        resetCooldown(phone);
-        sent = other.request("/account/phone/send", Map.of("phoneE164", phone), 202);
-        other.request("/account/phone/bind", Map.of("challengeId", sent.get("challengeId").asText(),
+        resetCooldown(email);
+        sent = other.request("/account/email/send", Map.of("email", email), 202);
+        other.request("/account/email/bind", Map.of("challengeId", sent.get("challengeId").asText(),
                 "code", last.get()), 409);
 
         Browser mobile = new Browser();
         mobile.csrf();
-        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
-        var transfer = web.request("/account/wechat/pair/start", Map.of(), 200);
-        var input = Map.of("pairingCode", transfer.get("pairingCode").asText());
-        var start = mobile.request("/auth/wechat/pair/start", input, 200);
-        mobile.request("/auth/wechat/pair/start", input, 400);
-        var grant = Map.of("code", tokens.opaque(), "state", start.get("state").asText());
-        mobile.request("/auth/wechat/exchange", grant, 400);
-        var proof = mobile.request("/auth/wechat/pair/exchange", grant, 200);
-        mobile.request("/auth/me", null, 401);
-        var confirm = Map.of("pairingCode", proof.get("pairingCode").asText());
-        other.request("/account/wechat/pair/confirm", confirm, 400);
-        web.request("/account/wechat/pair/confirm", confirm, 204);
-        web.request("/account/wechat/pair/confirm", confirm, 400);
-        mobile.request("/auth/wechat/exchange",
-                Map.of("code", tokens.opaque(), "state", startWechat(mobile, false)), 200);
+        GITHUB_ID.set("7001");
+        mobile.request("/auth/github/exchange", grant(mobile), 200);
         assertEquals(owner, mobile.request("/auth/me", null, 200).get("id").asLong());
-        assertEquals(3, web.request("/account/identities", null, 200).get("providers").size());
+        assertEquals(2, web.request("/account/identities", null, 200).get("providers").size());
         assertEquals(1, other.request("/account/identities", null, 200).get("providers").size());
     }
 
@@ -493,10 +484,12 @@ class MobileAuthIT {
         long owner = web.github("8001");
         long survivor = other.github("8002"); // Same synthetic GitHub login, different business user.
         assertNotEquals(owner, survivor);
-        when(wechat.exchange(anyString())).thenReturn(tokens.opaque());
-        web.request("/account/wechat/bind", Map.of("state", startWechat(web, true), "code", tokens.opaque()), 204);
+        var sent = web.request("/account/email/send", Map.of("email", address(80)), 202);
+        web.request("/account/email/bind", Map.of("challengeId", sent.get("challengeId").asText(),
+                "code", last.get()), 204);
         app.csrf();
-        app.request("/auth/wechat/exchange", Map.of("state", startWechat(app, false), "code", tokens.opaque()), 200);
+        GITHUB_ID.set("8001");
+        app.request("/auth/github/exchange", grant(app), 200);
         assertEquals(owner, app.request("/auth/me", null, 200).get("id").asLong());
         assertEquals(owner, web.request("/internal/auth/session", null, 200).get("userId").asLong());
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM user_identities WHERE user_id=?", Integer.class, owner));
@@ -576,12 +569,12 @@ class MobileAuthIT {
 
     @Test void failuresKeepCooldownAndLeaveNoUsableChallenge() {
         var scope = new AuthScope(null, tokens.opaque());
-        for (var outcome : List.of(SmsSender.Result.REJECTED, SmsSender.Result.UNKNOWN)) {
-            String value = number(10 + outcome.ordinal());
-            when(sms.send(eq(value), anyString(), eq(5))).thenReturn(outcome);
-            assertEquals(503, assertThrows(AuthFailure.class, () -> phone.send(value, scope, "local")).status());
-            assertEquals(429, assertThrows(AuthFailure.class, () -> phone.send(value, scope, "local")).status());
-            verify(sms, times(1)).send(eq(value), anyString(), eq(5));
+        for (var outcome : List.of(EmailSender.Result.REJECTED, EmailSender.Result.UNKNOWN)) {
+            String value = address(10 + outcome.ordinal());
+            when(mailer.send(eq(value), anyString(), eq(5))).thenReturn(outcome);
+            assertEquals(503, assertThrows(AuthFailure.class, () -> email.send(value, scope, "local")).status());
+            assertEquals(429, assertThrows(AuthFailure.class, () -> email.send(value, scope, "local")).status());
+            verify(mailer, times(1)).send(eq(value), anyString(), eq(5));
         }
     }
 }

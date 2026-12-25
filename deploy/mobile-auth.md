@@ -1,61 +1,39 @@
-# 移动登录和网页绑定契约
+# Android 登录与网页邮箱绑定
 
-客户端只访问同一个 HTTPS 网关。先 GET /api/auth/csrf 取 token，保留 XSRF-TOKEN 和 GS_SESSION，以下 POST 使用 JSON、原 Cookie 和 X-XSRF-TOKEN。登录前的匿名会话也必须保留。成功登录或注册后服务端轮换会话并清除旧 CSRF，客户端重新取令牌，GET /api/auth/me 确认用户。所有身份响应禁用缓存。
+## 部署
 
-## 手机号
+先执行[身份迁移](android-identities.md)并核对 GitHub ID 回填。保留已有的身份保护密钥。停用旧登录和配对接口不会删除旧身份。若已有用户仅绑定了手机或微信，须在切换前为他们提供经过身份核实的迁移途径，否则退出后将无法登录原账号。不要按昵称或 GitHub 资料邮箱自动合并。
 
-| POST 路径 | 输入 | 结果 |
+每个环境使用独立的 GitHub OAuth App，网页原有配置保持不变。在 GitHub 开发者设置中填写下表对应的 Authorization callback URL，并在 backend 设置相同的 MOBILE_GITHUB_REDIRECT_URI、该应用的 MOBILE_GITHUB_CLIENT_ID 和 MOBILE_GITHUB_CLIENT_SECRET。
+
+| 构建 | 回调 |
+| --- | --- |
+| debug | cn.gitstars.app.debug://oauth/github |
+| staging | cn.gitstars.app.staging://oauth/github |
+| release | cn.gitstars.app://oauth/github |
+
+配置 SMTP_HOST、SMTP_PORT（默认 587）、SMTP_USERNAME、SMTP_PASSWORD 和 SMTP_FROM。发信服务需支持 STARTTLS 和证书主机名校验。密钥和发信授权密码仅注入 backend。部署时确保 HTTPS 网关透传协议并开启安全 Cookie。禁止记录授权码、票据、会话、邮件正文、原始邮箱和上游响应。
+
+## 接口
+
+客户端先 GET /api/auth/csrf，POST 均使用 JSON、原会话 Cookie 和 X-XSRF-TOKEN。成功登录后服务端轮换 GS_SESSION，客户端重新取 CSRF 并 GET /api/auth/me。时间均为秒。
+
+| POST 路径 | 输入字段 | 成功响应 |
 | --- | --- | --- |
-| /api/auth/phone/send | phoneE164 | 202，challengeId、expiresIn、retryAfter，时间均为秒 |
-| /api/auth/phone/verify | challengeId、字符串 code | 200，status 为 authenticated 或 registration_required。后者带 registrationTicket，尚未登录 |
-| /api/auth/phone/register | registrationTicket | 仅用户明确确认后调用，201，status 为 authenticated |
-| /api/account/phone/send | phoneE164 | 近期验证的登录会话，202，字段与登录发码相同 |
-| /api/account/phone/bind | challengeId、字符串 code | 仅限原会话、原账号，204 |
+| /api/auth/email/send | email | 202，challengeId、expiresIn、retryAfter |
+| /api/auth/email/verify | challengeId、字符串 code | 200，登录结果 |
+| /api/auth/github/start | 空对象 | 200，clientId、redirectUri、state、codeChallenge、expiresIn |
+| /api/auth/github/exchange | state、code | 200，登录结果 |
+| /api/auth/email/register 或 /api/auth/github/register | registrationTicket | 201，status 为 authenticated |
+| /api/account/email/send | email | 202，同登录发码 |
+| /api/account/email/bind | challengeId、字符串 code | 204，绑定到原账号 |
 
-使用 E.164 格式，也接受中国大陆 11 位本地手机号。腾讯云 SMS 2021-01-11 SendSms 每次仅发送一条，签名及模板由服务端提供，参数顺序为 6 位验证码、有效分钟数。仅在返回对应号码且逐条状态为 Ok 时激活挑战。明确失败或结果不确定都作废本次挑战，不自动重发，冷却期内继续限流。
+登录结果为 authenticated 或 registration_required。后者携带 registrationTicket，原会话、原渠道、5 分钟内一次有效，只在用户确认创建后提交。取消时丢弃。GitHub 身份按数字 ID 复用网页账号。网页 GET /api/account/identities 返回 providers 和 recent。邮箱绑定要求原用户在 10 分钟内完成验证。邮箱独立注册的账号不会自动取得已有网页账号数据。
 
-Redis Lua 原子执行限流、激活、验证与消费。有效期 5 分钟，每个号码 60 秒冷却，每小时号码 5 次、来源 20 次、设备会话 10 次，全站每分钟 100 次、每天 3000 次。来源按入口 Nginx 看到的对端地址计算，经过 CDN 时需先配置可信边缘地址还原。设备维度使用匿名会话，清空 Cookie 后仍受号码、来源和总量约束。错误 5 次作废。同一号码同用途重发成功后旧码失效。微信和手机注册票据不能互用。注册票据只在同一会话 5 分钟内一次有效，取消无需请求。
+App 在系统浏览器打开 https://github.com/login/oauth/authorize，传 client_id、redirect_uri、state、code_challenge 和 code_challenge_method=S256。服务端保存 PKCE verifier，绑定匿名会话，5 分钟内一次消费 state，使用 GitHub 令牌接口和 /user 验证身份。App 不接收 GitHub 令牌。授权取消、过期或进程退出后须重新发起。
 
-## 微信移动应用授权
+邮箱地址去除两端空白，域名转小写，保留本地部分大小写和加号。验证码为 6 位数字，5 分钟内有效，错 5 次失效。每个地址冷却 60 秒，每小时地址 5 次、来源 20 次、会话 10 次，全站每分钟 100 次、每天 3000 次。重发成功后同用途旧码失效，发送失败不会激活新码。400 检查输入或重新获取，409 禁止合并，429 遵循 Retry-After，503 可能返回 email_unavailable、github_unavailable 或 auth_unavailable。不要自动重放写请求。
 
-| POST 路径 | 输入 | 结果 |
-| --- | --- | --- |
-| /api/auth/wechat/start | 空对象 | 200，state、appId、expiresIn。回调前核对移动应用 AppID |
-| /api/auth/wechat/exchange | code、state | 200，返回与手机验证相同的 status 和可选注册票据 |
-| /api/auth/wechat/register | registrationTicket | 用户确认后调用，201 |
-| /api/account/wechat/start | 空对象 | 已登录且近期验证，200，返回绑定用途的 state、appId、expiresIn |
-| /api/account/wechat/bind | code、state | 原会话、原账号下绑定，204 |
+## 验证
 
-state 按用途、会话和用户隔离，5 分钟内一次有效。兑换前消费 state，并保留 10 分钟的 code 防重放标记。Redis 只存带密钥的查找标记和受保护的身份。上游兑换通过固定 HTTPS 地址完成，超时不重放。回调取消时不发兑换请求。微信 access token、refresh token、UnionID 不回传，当前只按单个移动应用的 AppID 与 OpenID 识别。网站应用的扫码 code 不能提交到移动兑换接口，不跨 AppID 合并账号。
-
-## 网页绑定移动微信
-
-网页应用与移动应用的 AppID 和 OpenID 可以不同。网页“我的 → 账号设置”通过以下步骤验证移动应用中的身份。全部请求使用各自设备的独立会话，POST 均要求 CSRF。
-
-1. 网页 GET /api/account/identities 读取 providers 和 recent。绑定需要最近 10 分钟验证过当前用户，否则用原 GitHub 账号重新授权。
-2. 网页 POST /api/account/wechat/pair/start，空对象，得到一次性 pairingCode 与 expiresIn。只在本人 App 中输入该配对码。
-3. 游客 App POST /api/auth/wechat/pair/start，提交 pairingCode，得到配对专用 state、appId 和 expiresIn。用户在微信授权后，App POST /api/auth/wechat/pair/exchange 提交 code 和 state，返回另一份 pairingCode 作为确认码。此步骤不会创建账号或登录。
-4. 用户在原网页输入 App 确认码，点击确认后 POST /api/account/wechat/pair/confirm 提交 pairingCode。服务端再次检查近期登录、原账号与原会话，成功返回 204。不同时满足双方验证就不会绑定。两种短码分别为 12 位随机字符，每一步最多 5 分钟，禁止发送给他人，过期重来。
-5. 回到 App 重新登录。后端通过 AppID 和 OpenID 找回同一个 users.id。若提示冲突，保留两个账号和原有数据。
-
-## 错误与配置
-
-| HTTP | code | 客户端行为 |
-| --- | --- | --- |
-| 400 | invalid_input | 请求或校验信息无效，检查输入或重新获取 |
-| 401、403 | unauthorized、forbidden、recent_auth_required | 区分登录失效、请求校验和近期验证要求。绑定要求 10 分钟内验证过当前会话 |
-| 409 | identity_conflict、already_authenticated | 不覆盖、不合并，先核对当前账号 |
-| 429 | rate_limited | 等待 retryAfter 或 Retry-After，单位秒 |
-| 503 | sms_unavailable、wechat_unavailable、auth_unavailable | 未配置、未送达或结果未知时提示手动重试，遵守剩余冷却 |
-
-生产只在 backend 注入 README 列出的 IDENTITY、TENCENTCLOUD 和 WECHAT_MOBILE 配置。必须先执行[身份迁移](android-identities.md)。短信 SDK 禁止调试及自动重试。不要把 provider 原始错误、挑战、票据、验证码、完整号码或用户内容写入日志。
-
-## 隔离测试
-
-在仓库根目录执行 `python deploy/test_mobile_auth.py`。需 Python 3.10+、MySQL 8、Redis 5+、JDK 17、Maven 在 PATH 中。脚本使用随机端口、本机回环地址、临时数据目录和运行时凭据，无需 .env。Java 通过随机 HTTP 端口跑 Spring Security、Spring Session、Redis 脚本和 MySQL，替换实际发送适配器。不会向运营商投递。另在 backend 内执行 `mvn package` 运行单测。
-
-尚未验证供应商签名、模板、短信投递、真实 GitHub OAuth 和公网代理。通过上述测试不等于真实渠道已配置。
-
-## 网页回归
-
-本机 OAuth 替身可验证 GitHub 回调、网页绑定和两种移动登录的用户 ID 一致，检查旧收藏、历史、额度和第二个账号的冲突。该用例也由上述隔离脚本执行。前端在 frontend 目录执行 `npm ci` 和 `npm run build`。使用临时目录安装 jsdom 26.1.0 并将 NODE_PATH 指向其 node_modules 后，执行 `node --test tests/bindings.test.cjs`。组件测试覆盖换号、取消、冲突、确认和近期验证提示。真实浏览器、多设备和供应商回调仍需要在预发布环境复核。网页仍只提供原有 GitHub 登录入口，纯移动账号不能直接用手机或微信登录网页。
+在 backend 执行 mvn test。根目录执行 python deploy/test_mobile_auth.py，需 JDK 17、Maven、MySQL 8、Redis 和 Python 3.10+。脚本使用临时数据库、独立 Redis、本地 GitHub 替身和模拟邮件投递。frontend 安装依赖后使用 jsdom 26.1.0（可通过 NODE_PATH 提供）执行 node --test tests/bindings.test.cjs。上线前还需实测真实授权、邮件送达和 HTTPS 网关。

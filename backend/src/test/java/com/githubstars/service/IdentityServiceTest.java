@@ -21,7 +21,7 @@ class IdentityServiceTest {
     private final UserIdentityMapper mappings = mock(UserIdentityMapper.class);
     private final IdentityService identities = new IdentityService(mappings, users);
     private final UserService github = new UserService(users, mock(UserProfileMapper.class), identities);
-    private final IdentityKey phone = new IdentityKey("phone", "e164", "a".repeat(64), "protected");
+    private final IdentityKey email = new IdentityKey("email", "email", "a".repeat(64), "protected");
 
     @BeforeEach void missingDatabaseRowsAreNull() {
         when(mappings.owner(anyString(), anyString(), anyString())).thenReturn(null);
@@ -70,36 +70,36 @@ class IdentityServiceTest {
     }
 
     @Test void linkedMobileIdentityUsesOriginalUserAndRejectsAnotherOwner() {
-        when(mappings.owner("phone", "e164", phone.uid())).thenReturn(41L);
+        when(mappings.owner("email", "email", email.uid())).thenReturn(41L);
         when(users.lockId(41L)).thenReturn(41L);
         when(users.lockId(42L)).thenReturn(42L);
         when(users.selectById(41L)).thenReturn(user(41));
-        assertEquals(41L, identities.loginIfBound(phone).getId());
-        identities.bind(41L, phone);
-        assertThrows(IdentityConflictException.class, () -> identities.bind(42L, phone));
-        assertThrows(IdentityConflictException.class, () -> identities.register(phone));
+        assertEquals(41L, identities.loginIfBound(email).getId());
+        identities.bind(41L, email);
+        assertThrows(IdentityConflictException.class, () -> identities.bind(42L, email));
+        assertThrows(IdentityConflictException.class, () -> identities.register(email));
         verify(mappings, never()).insert(any(UserIdentity.class));
         verify(users, never()).insert(any(User.class));
     }
 
-    @Test void unknownIdentityDoesNotRegisterAndSecondPhoneCannotReplaceFirst() {
-        assertNull(identities.loginIfBound(phone));
+    @Test void unknownIdentityDoesNotRegisterAndSecondEmailCannotReplaceFirst() {
+        assertNull(identities.loginIfBound(email));
         when(users.lockId(41L)).thenReturn(41L);
-        when(mappings.providers(41L)).thenReturn(List.of("github", "phone"));
-        assertThrows(IdentityConflictException.class, () -> identities.bind(41L, phone));
+        when(mappings.providers(41L)).thenReturn(List.of("github", "email"));
+        assertThrows(IdentityConflictException.class, () -> identities.bind(41L, email));
         verify(users, never()).insert(any(User.class));
         verify(mappings, never()).insert(any(UserIdentity.class));
     }
 
     @Test void deletedUserCannotReceiveABinding() {
-        assertThrows(IdentityConflictException.class, () -> identities.bind(99L, phone));
+        assertThrows(IdentityConflictException.class, () -> identities.bind(99L, email));
         verify(mappings, never()).insert(any(UserIdentity.class));
     }
 
     @Test void databaseRaceIsReportedAsConflict() {
         when(users.lockId(41L)).thenReturn(41L);
         when(mappings.insert(any(UserIdentity.class))).thenThrow(new DuplicateKeyException("private SQL"));
-        var error = assertThrows(IdentityConflictException.class, () -> identities.bind(41L, phone));
+        var error = assertThrows(IdentityConflictException.class, () -> identities.bind(41L, email));
         assertFalse(error.getMessage().contains("SQL"));
     }
 }

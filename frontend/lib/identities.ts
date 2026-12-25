@@ -5,14 +5,9 @@ export interface Bindings {
   recent: boolean;
 }
 
-export interface SmsChallenge {
+export interface EmailChallenge {
   challengeId: string;
   retryAfter: number;
-  expiresIn: number;
-}
-
-export interface Pair {
-  pairingCode: string;
   expiresIn: number;
 }
 
@@ -50,8 +45,6 @@ async function request<T>(path: string, body?: Record<string, string>): Promise<
 }
 
 export const getBindings = () => request<Bindings>('identities');
-export const sendPhone = (phoneE164: string) => request<SmsChallenge>('phone/send', { phoneE164 });
-export const bindPhone = (challengeId: string, code: string) =>
-  request<void>('phone/bind', { challengeId, code });
-export const startPair = () => request<Pair>('wechat/pair/start', {});
-export const confirmPair = (pairingCode: string) => request<void>('wechat/pair/confirm', { pairingCode });
+export const sendEmail = (email: string) => request<EmailChallenge>('email/send', { email });
+export const bindEmail = (challengeId: string, code: string) =>
+  request<void>('email/bind', { challengeId, code });

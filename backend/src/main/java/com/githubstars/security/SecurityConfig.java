@@ -62,10 +62,9 @@ public class SecurityConfig {
                         .requestMatchers("/health", "/error", "/repos/**", "/meta",
                                 "/auth/github/login", "/auth/github/callback", "/auth/csrf",
                                 "/oauth2/**", "/login/**", "/comparisons/share/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/auth/phone/send", "/auth/phone/verify",
-                                "/auth/phone/register", "/auth/wechat/start", "/auth/wechat/exchange",
-                                "/auth/wechat/register", "/auth/wechat/pair/start",
-                                "/auth/wechat/pair/exchange").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/auth/email/send", "/auth/email/verify",
+                                "/auth/email/register", "/auth/github/start", "/auth/github/exchange",
+                                "/auth/github/register").permitAll()
                         // 内部接口由 InternalTokenFilter 鉴权
                         .requestMatchers("/internal/**").permitAll()
                         .anyRequest().authenticated())

@@ -15,6 +15,19 @@ server:
   forward-headers-strategy: framework
 
 spring:
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.ssl.checkserveridentity: true
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   application:
     name: github-stars-backend
   datasource:
@@ -85,16 +98,11 @@ github:
     release-refresh-daily: ${SYNC_RELEASE_REFRESH:2000}
 
 app:
-  wechat:
-    app-id: ${WECHAT_MOBILE_APP_ID:}
-    app-secret: ${WECHAT_MOBILE_APP_SECRET:}
-  sms:
-    secret-id: ${TENCENTCLOUD_SECRET_ID:}
-    secret-key: ${TENCENTCLOUD_SECRET_KEY:}
-    app-id: ${TENCENTCLOUD_SMS_SDK_APP_ID:}
-    sign-name: ${TENCENTCLOUD_SMS_SIGN_NAME:}
-    template-id: ${TENCENTCLOUD_SMS_TEMPLATE_ID:}
-    region: ${TENCENTCLOUD_SMS_REGION:}
+  email-from: ${SMTP_FROM:}
+  mobile-github:
+    client-id: ${MOBILE_GITHUB_CLIENT_ID:}
+    client-secret: ${MOBILE_GITHUB_CLIENT_SECRET:}
+    redirect-uri: ${MOBILE_GITHUB_REDIRECT_URI:}
   identity:
     lookup-key: ${IDENTITY_LOOKUP_KEY:}
     data-key: ${IDENTITY_DATA_KEY:}

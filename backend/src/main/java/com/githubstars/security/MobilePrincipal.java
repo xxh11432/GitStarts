@@ -5,7 +5,7 @@ import com.githubstars.entity.User;
 import java.io.Serial;
 import java.security.Principal;
 
-/** Never contains a phone number, provider UID, OAuth credential or GitHub login. */
+/** Never contains an email address, provider UID, OAuth credential or GitHub login. */
 public record MobilePrincipal(Long userId, String nickname, String avatarUrl)
         implements BusinessPrincipal, Principal {
     @Serial private static final long serialVersionUID = 1L;

@@ -1,9 +1,9 @@
 package com.githubstars.auth;
 
 /** Implementations must not log payloads or retry uncertain outcomes. */
-public interface SmsSender {
+public interface EmailSender {
     enum Result { ACCEPTED, REJECTED, UNKNOWN }
 
     boolean configured();
-    Result send(String phone, String code, int minutes);
+    Result send(String email, String code, int minutes);
 }

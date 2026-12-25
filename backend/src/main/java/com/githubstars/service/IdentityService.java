@@ -45,16 +45,20 @@ public class IdentityService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public User register(IdentityKey key) {
-        if ("github".equals(key.provider()) || owner(key) != null) throw new IdentityConflictException();
+        if (owner(key) != null) throw new IdentityConflictException();
         LocalDateTime now = LocalDateTime.now();
         User user = new User();
         user.setProvider(key.provider());
-        // Legacy columns stay NOT NULL. They must never duplicate mobile provider identifiers.
-        user.setProviderUid(UUID.randomUUID().toString());
+        // Web OAuth also looks up GitHub accounts by this legacy unique key.
+        user.setProviderUid("github".equals(key.provider()) ? key.uid() : UUID.randomUUID().toString());
         user.setNickname("GitStars 用户");
         user.setCreatedAt(now);
         user.setLastLoginAt(now);
-        users.insert(user);
+        try {
+            users.insert(user);
+        } catch (DuplicateKeyException race) {
+            throw new IdentityConflictException();
+        }
         insert(user.getId(), key);
         return user;
     }

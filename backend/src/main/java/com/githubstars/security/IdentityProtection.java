@@ -41,26 +41,24 @@ public final class IdentityProtection {
         return lookup != null && encryption != null && !Arrays.equals(lookup, encryption);
     }
 
-    public static String normalizePhone(String number) {
-        String phone = number == null ? "" : number.strip();
-        if (phone.matches("1[3-9][0-9]{9}")) phone = "+86" + phone;
-        if (!phone.matches("[+][1-9][0-9]{7,14}") ||
-                (phone.startsWith("+86") && !phone.matches("[+]861[3-9][0-9]{9}"))) {
-            throw new IllegalArgumentException("请输入有效手机号");
+    public static String normalizeEmail(String value) {
+        String email = value == null ? "" : value.trim();
+        int at = email.indexOf('@');
+        if (email.length() > 254 || at < 1 || at > 64 || email.contains("..")) {
+            throw new IllegalArgumentException("请输入有效邮箱");
         }
-        return phone;
+        String local = email.substring(0, at);
+        String domain = email.substring(at + 1);
+        if (local.startsWith(".") || local.endsWith(".")
+                || !local.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+")
+                || !domain.matches("([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?[.])+[A-Za-z]{2,63}")) {
+            throw new IllegalArgumentException("请输入有效邮箱");
+        }
+        return local + "@" + domain.toLowerCase(java.util.Locale.ROOT);
     }
 
-    public IdentityKey phone(String number) {
-        return protect("phone", "e164", normalizePhone(number));
-    }
-
-    public IdentityKey wechat(String appId, String openId) {
-        if (appId == null || !appId.matches("[A-Za-z0-9_-]{1,128}") ||
-                openId == null || !openId.matches("[A-Za-z0-9_-]{1,128}")) {
-            throw new IllegalArgumentException("无效微信身份");
-        }
-        return protect("wechat", appId, openId);
+    public IdentityKey email(String address) {
+        return protect("email", "email", normalizeEmail(address));
     }
 
     public String tag(String domain, String... fields) {

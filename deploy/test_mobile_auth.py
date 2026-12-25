@@ -1,7 +1,7 @@
 """Run the mobile contract tests with disposable, loopback-only MySQL and Redis.
 
 Run from the repository root with Python 3.10+, JDK 17, Maven, MySQL 8 and Redis 5+ on PATH.
-Uses synthetic records, local credentials and a mock SMS gateway. No Docker or .env access.
+Uses synthetic records, local credentials and a mock email gateway. No Docker or .env access.
 """
 from contextlib import contextmanager
 from pathlib import Path
@@ -62,7 +62,7 @@ def run(directory: Path):
     client = ["mysql", "--no-defaults", "--host=127.0.0.1", "--protocol=TCP", f"--port={my_port}",
               "--user=root", "--default-character-set=utf8mb4", "--connect-timeout=2", "gs_mobile_test"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(
-        ("MYSQL", "REDIS_", "SPRING_", "GITHUB_", "TENCENTCLOUD_", "WECHAT_", "AUTH_GITHUB_", "IDENTITY_"))}
+        ("MYSQL", "REDIS_", "SPRING_", "GITHUB_", "MOBILE_GITHUB_", "SMTP_", "AUTH_GITHUB_", "IDENTITY_"))}
     db_env = dict(env, MYSQL_PWD=password, MYSQL_TEST_LOGIN_FILE=str(directory / "none"))
 
     def query(sql: str):

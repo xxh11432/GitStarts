@@ -71,12 +71,12 @@ public final class RedisAuthStore implements AuthStore {
         this.tokens = tokens;
     }
 
-    private static String challenge(String id) { return BASE + "sms:" + id; }
+    private static String challenge(String id) { return BASE + "email:" + id; }
     private static String active(Challenge c) { return BASE + "active:" + c.purpose() + ":" + c.address(); }
 
     @Override public void reserve(Challenge c) {
         Long delay = redis.execute(RESERVE, List.of(challenge(c.id()), BASE + "cool:" + c.address(),
-                BASE + "number:" + c.address(), BASE + "source:" + c.source(), BASE + "device:" + c.device(),
+                BASE + "address:" + c.address(), BASE + "source:" + c.source(), BASE + "device:" + c.device(),
                 BASE + "minute", BASE + "day"), c.scope(), c.proof(), tokens.serialize(c.identity()), active(c));
         if (delay == null || delay < 0) throw AuthFailure.unavailable();
         if (delay > 0) throw AuthFailure.limited(delay.intValue());
@@ -86,7 +86,7 @@ public final class RedisAuthStore implements AuthStore {
 
     @Override public void activate(Challenge c) {
         Long result = redis.execute(ACTIVATE, List.of(challenge(c.id()), active(c)));
-        if (!Long.valueOf(1L).equals(result)) throw AuthFailure.sms(60);
+        if (!Long.valueOf(1L).equals(result)) throw AuthFailure.email(60);
     }
 
     @Override public IdentityKey verify(String id, String scope, String proof) {

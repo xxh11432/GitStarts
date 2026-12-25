@@ -21,7 +21,7 @@ WHERE u.provider='github' AND i.id IS NULL;
 
 ## 身份保护与回退
 
-- 唯一键为 (provider, issuer, provider_uid)，另限制每个用户每种渠道至多一条。GitHub 使用 github.com 和原始数字 ID。手机使用 e164 和规范化号码，微信使用对应 AppID 和区分大小写的 OpenID。
-- 手机及微信的 provider_uid 为分域 HMAC-SHA256 查找值，encrypted_uid 保存 Base64(12 字节随机 IV + AES-256-GCM 密文及认证标签)，附加认证数据为渠道、发行方和查找值。旧 users 表的非空字段对新移动账号只填渠道和随机兼容标识。
+- 唯一键为 (provider, issuer, provider_uid)，另限制每个用户每种渠道至多一条。GitHub 使用 github.com 和原始数字 ID。邮箱使用 email 和规范化邮箱地址。
+- 邮箱的 provider_uid 为分域 HMAC-SHA256 查找值，encrypted_uid 保存 Base64(12 字节随机 IV + AES-256-GCM 密文及认证标签)，附加认证数据为渠道、发行方和查找值。旧 users 表的非空字段对新邮箱账号只填渠道和随机兼容标识，GitHub 沿用数字 ID。
 - 分别注入 IDENTITY_LOOKUP_KEY、IDENTITY_DATA_KEY 两把独立随机生成的 32 字节密钥，使用标准 Base64。密钥只交付给 backend，保证各实例一致，按环境隔离并和数据备份分开托管。缺失、格式错误或两个值相同时拒绝移动身份操作。不能直接替换查找密钥，轮换前要准备重加密与索引重建方案。
-- 回退时先停用移动入口再回退服务。保留新表，旧版仍能使用 GitHub 原始身份。移动端新建的账号在旧版没有 GitHub 登录路径，回退期间应限制访问并告知用户。恢复后重新执行幂等回填和核验。没有生产库变更或真实登录测试。
+- 回退时先停用移动入口再回退服务。保留新表，旧版仍能使用 GitHub 原始身份。仅邮箱注册的账号在旧版没有 GitHub 登录路径，回退期间应限制访问并告知用户。恢复后重新执行幂等回填和核验。没有生产库变更或真实登录测试。

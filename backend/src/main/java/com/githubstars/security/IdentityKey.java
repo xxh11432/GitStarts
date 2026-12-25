@@ -9,8 +9,7 @@ public record IdentityKey(String provider, String issuer, String uid, String enc
         }
         boolean valid = switch (provider) {
             case "github" -> "github.com".equals(issuer) && uid.matches("[0-9]{1,64}") && encryptedUid == null;
-            case "phone" -> "e164".equals(issuer) && protectedUid(uid, encryptedUid);
-            case "wechat" -> issuer.matches("[A-Za-z0-9_-]{1,128}") && protectedUid(uid, encryptedUid);
+            case "email" -> "email".equals(issuer) && protectedUid(uid, encryptedUid);
             default -> false;
         };
         if (!valid) throw new IllegalArgumentException("无效身份");

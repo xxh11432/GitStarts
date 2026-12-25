@@ -5,44 +5,44 @@ import com.githubstars.security.IdentityProtection;
 import org.springframework.stereotype.Service;
 
 @Service
-public class PhoneChallenges {
+public class EmailChallenges {
     public record Sent(String challengeId, int expiresIn, int retryAfter) {
         @Override public String toString() { return "Sent"; }
     }
 
-    private final SmsSender sender;
+    private final EmailSender sender;
     private final AuthStore store;
     private final AuthTokens tokens;
     private final IdentityProtection protection;
 
-    public PhoneChallenges(SmsSender sender, AuthStore store, AuthTokens tokens, IdentityProtection protection) {
+    public EmailChallenges(EmailSender sender, AuthStore store, AuthTokens tokens, IdentityProtection protection) {
         this.sender = sender;
         this.store = store;
         this.tokens = tokens;
         this.protection = protection;
     }
 
-    public Sent send(String number, AuthScope scope, String source) {
-        String phone = IdentityProtection.normalizePhone(number);
-        if (!sender.configured() || !protection.available()) throw AuthFailure.sms(0);
+    public Sent send(String address, AuthScope scope, String source) {
+        String email = IdentityProtection.normalizeEmail(address);
+        if (!sender.configured() || !protection.available()) throw AuthFailure.email(0);
         String handle = tokens.opaque();
         String id = tokens.handle("challenge", handle);
         String code = tokens.code();
-        IdentityKey identity = protection.phone(phone);
+        IdentityKey identity = protection.email(email);
         AuthStore.Challenge challenge = new AuthStore.Challenge(id, tokens.scope(scope),
                 tokens.tag("proof", id, code), identity.uid(), tokens.tag("source", source),
                 tokens.tag("device-session", scope.sessionId()), scope.purpose(), identity);
         store.reserve(challenge);
         long start = System.nanoTime();
-        SmsSender.Result result;
+        EmailSender.Result result;
         try {
-            result = sender.send(phone, code, 5);
+            result = sender.send(email, code, 5);
         } catch (RuntimeException ignored) {
-            result = SmsSender.Result.UNKNOWN;
+            result = EmailSender.Result.UNKNOWN;
         }
-        if (result != SmsSender.Result.ACCEPTED) {
+        if (result != EmailSender.Result.ACCEPTED) {
             store.abandon(id);
-            throw AuthFailure.sms(60);
+            throw AuthFailure.email(60);
         }
         store.activate(challenge);
         int elapsed = (int) ((System.nanoTime() - start) / 1_000_000_000L);

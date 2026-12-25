@@ -28,12 +28,12 @@ public final class AuthFailure extends RuntimeException {
         return new AuthFailure(503, "auth_unavailable", "登录服务暂时不可用", 0);
     }
 
-    public static AuthFailure wechat() {
-        return new AuthFailure(503, "wechat_unavailable", "微信授权暂时不可用，请稍后再试", 0);
+    public static AuthFailure github() {
+        return new AuthFailure(503, "github_unavailable", "GitHub 授权暂时不可用，请稍后再试", 0);
     }
 
-    public static AuthFailure sms(int seconds) {
-        return new AuthFailure(503, "sms_unavailable", "暂时无法发送短信，请稍后再试", seconds);
+    public static AuthFailure email(int seconds) {
+        return new AuthFailure(503, "email_unavailable", "暂时无法发送邮件，请稍后再试", seconds);
     }
 
     public static AuthFailure authenticate() {
