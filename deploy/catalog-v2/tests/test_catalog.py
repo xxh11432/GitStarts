@@ -273,6 +273,9 @@ class Rules(unittest.TestCase):
                 "后台管理系统的前端模块",
                 "Express middleware",
                 "Redis client",
+                "Static scanner for backend services",
+                "Cryptographic framework for storage",
+                "OpenAPI schema generation",
             ],
             "fullstack": [
                 "Full-stack testing PHP framework",
@@ -283,6 +286,8 @@ class Rules(unittest.TestCase):
                 "Object generator for testing",
                 "React 前端项目",
                 "Static landing page",
+                "Component based web UIs for Rails",
+                "Virtual machine in WebAssembly",
             ],
         }
         for track, descriptions in cases.items():
@@ -291,12 +296,33 @@ class Rules(unittest.TestCase):
                     raw = fixture(sources=[track], topics=[track], description=desc)
                     self.assertIsNone(rules.classify(raw, DAY)[0])
 
+    def test_embedded_sdk_needs_a_client(self):
+        raw = fixture(
+            sources=["fullstack"],
+            description="Embedded billing integration",
+            topics=["saas", "sdk"],
+            files=["package.json", "packages"],
+        )
+        self.assertIsNone(rules.classify(raw, DAY)[0])
+        raw["files"].extend(["frontend", "backend"])
+        self.assertEqual("fullstack", group(rules.classify(raw, DAY)[0]))
+
     def test_cross_query_evidence(self):
         raw = fixture(sources=["skill"], description="An AI agent with tool calling")
         self.assertEqual("agent", group(rules.classify(raw, DAY)[0]))
-        raw = fixture(sources=["fullstack"], description="Standalone backend API server", topics=[], files=["server", "go.mod"])
+        raw = fixture(
+            sources=["fullstack"],
+            description="Standalone backend API server",
+            topics=[],
+            files=["server", "go.mod"],
+        )
         self.assertEqual("backend", group(rules.classify(raw, DAY)[0]))
-        raw = fixture(sources=["fullstack"], description="Inventory", topics=[], files=["backend", "frontend", "package.json"])
+        raw = fixture(
+            sources=["fullstack"],
+            description="Inventory",
+            topics=[],
+            files=["backend", "frontend", "package.json"],
+        )
         self.assertEqual("fullstack", group(rules.classify(raw, DAY)[0]))
         raw["files"] = ["package.json", "next.config.js"]
         self.assertIsNone(rules.classify(raw, DAY)[0])

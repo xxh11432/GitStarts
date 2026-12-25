@@ -334,6 +334,9 @@ def agent_project(r):
 def backend_project(r):
     desc = r["description"]
     if re.search(
+        r"static (?:scanner|analysis|analyzer)|cryptographic framework|"
+        r"schema generation|protocol buffers compiler|auto-generate openapi|"
+        r"automated generation of .*schemas|generate .*spreadsheet|"
         r"前端模块|前端部分|frontend[- ]only|front[- ]end only|burpsuite|vulnerability scanner|"
         r"rate[- ]limit|authentication for|integration with|pagination|"
         r"for (?:NestJS|FastAPI|Express|Django|Laravel|Flask|Gin|Spring Boot)\b|"
@@ -415,6 +418,8 @@ def learn_reject(r, track):
             r"documentation|static blog|boilerplate for node|carousel|test framework|"
             r"site generator|data grid|sdk for|orm|utilities|utility|react hooks?|action wrapper|"
             r"portfolio|landing page|frontend[- ]only|front[- ]end only|static (?:site|website)|"
+            r"component[- ]based web UIs?|view[- ]layer|virtual machine in webassembly|"
+            r"running natively in your browser|"
             r"static files|frontend module|front[- ]end module|mock library|test library|test utilities|guide for|full[- ]stack guide|"
             r"personal (?:website|blog)|guide to|study guide|design system|ui kit)\b|前端项目|前端模块|前端部分|学习资料|个人主页",
             desc,
@@ -430,6 +435,8 @@ def learn_reject(r, track):
             "full[- ]?stack|saas|mern|全栈|前后端|后台管理",
             desc + " " + " ".join(r["topics"]),
         )
+        if "sdk" in r["topics"] and not (f & {"frontend", "client", "web"}):
+            return "no_fullstack_evidence"
         # Require both sides of the app. A Next config or a root Compose
         # file is useful corroboration, but neither implies a product on its own.
         text = " ".join([desc, *topics(r["topics"])])
