@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, get_args
 
 import structlog
 from langchain_core.tools import StructuredTool
@@ -16,6 +16,7 @@ from app.clients.rerank import RerankClient
 from app.clients.vector import VectorStore
 from app.core.config import Settings
 from app.services.embedding import EmbeddingService
+from app.services.intent_routing import CatalogIntent, detect_intent, docker_compose
 from app.tools.doc_tools import DocToolExecutor
 
 logger = structlog.get_logger("tools")
@@ -27,6 +28,7 @@ TOOL_CONTENT_MAX_CHARS = 4000
 _REPO_REF_FIELDS = (
     "fullName",
     "description",
+    "descriptionZh",
     "language",
     "license",
     "stars",
@@ -36,83 +38,29 @@ _REPO_REF_FIELDS = (
     "topics",
     "source",
     "indexed",
+    "poolType",
+    "track",
+    "difficulty",
+    "deployMode",
+    "learnScore",
+    "skillKind",
+    "starDelta7d",
+    "deltaSource",
+    "hasDockerCompose",
 )
 
-
-def _object(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": required or [],
-        "additionalProperties": False,
-    }
-
-
-TOOL_SCHEMAS: list[dict[str, Any]] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "search_repos",
-            "description": (
-                "在 GitStars 仓库库中按关键词与硬条件检索开源项目。"
-                "适合明确语言/许可/star 等条件、且不需要语义排序的列表查询。"
-            ),
-            "parameters": _object(
-                {
-                    "q": {"type": "string", "description": "关键词，可为中文；空串表示不限"},
-                    "language": {
-                        "type": "string",
-                        "description": "主语言，如 Python / Go / TypeScript",
-                    },
-                    "category": {"type": "string", "description": "分类 slug，如 ai、devtools"},
-                    "license": {"type": "string", "description": "许可证，如 MIT、Apache-2.0"},
-                    "minStars": {"type": "integer", "description": "最低 star 数"},
-                    "sort": {"type": "string", "enum": ["stars", "pushedAt"]},
-                    "limit": {
-                        "type": "integer",
-                        "description": "返回条数，最多 10",
-                        "minimum": 1,
-                        "maximum": 10,
-                    },
-                },
-                ["q"],
-            ),
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_repo",
-            "description": "按 fullName（owner/repo）获取单个仓库的详情。",
-            "parameters": _object(
-                {"fullName": {"type": "string", "description": "owner/repo"}},
-                ["fullName"],
-            ),
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_rank",
-            "description": (
-                "获取排行榜：total=按 star，weekly=最近一周活跃，"
-                "monthly=最近一月活跃，new=最新创建。"
-            ),
-            "parameters": _object(
-                {
-                    "type": {"type": "string", "enum": ["total", "weekly", "monthly", "new"]},
-                    "language": {"type": "string"},
-                    "limit": {
-                        "type": "integer",
-                        "description": "返回条数，最多 10",
-                        "minimum": 1,
-                        "maximum": 10,
-                    },
-                },
-                ["type"],
-            ),
-        },
-    },
+RankType = Literal[
+    "total",
+    "weekly",
+    "monthly",
+    "active",
+    "new",
+    "learn_agent",
+    "learn_backend",
+    "learn_fullstack",
+    "skill_hot",
+    "trending_weekly",
+    "trending_monthly",
 ]
 
 
@@ -134,7 +82,11 @@ def wrap_tool_data(payload: Any, *, max_chars: int = TOOL_CONTENT_MAX_CHARS) -> 
 
 
 def repo_ref(repo: dict[str, Any]) -> dict[str, Any]:
-    return {key: repo.get(key) for key in _REPO_REF_FIELDS if repo.get(key) is not None}
+    ref = {key: repo.get(key) for key in _REPO_REF_FIELDS if repo.get(key) is not None}
+    compose = docker_compose(repo)
+    if compose is not None:
+        ref["hasDockerCompose"] = compose
+    return ref
 
 
 class RepoToolExecutor:
@@ -151,6 +103,7 @@ class RepoToolExecutor:
         cache: CacheClient | None = None,
         llm: Any = None,
         user_id: int = 0,
+        user_query: str = "",
         max_items: int = 10,
     ) -> None:
         self._backend = backend
@@ -161,6 +114,7 @@ class RepoToolExecutor:
         self._cache = cache
         self._llm = llm
         self._user_id = user_id
+        self._intent = detect_intent(user_query)
         self._max_items = max_items
         self._docs = (
             DocToolExecutor(settings=settings, vector=vector, embedding=embedding)
@@ -177,6 +131,18 @@ class RepoToolExecutor:
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         started = time.perf_counter()
+        if name in {"search_repos", "retrieve_repos", "get_rank"}:
+            # The model can condense the original question to a single keyword.
+            arguments = dict(arguments)
+            if self._intent.pool_type and not arguments.get("poolType"):
+                arguments["poolType"] = self._intent.pool_type
+            if self._intent.track and not arguments.get("track"):
+                arguments["track"] = self._intent.track
+            intent = detect_intent(str(arguments.get("q") or ""), arguments)
+            rank = self._intent.rank_type or intent.rank_type
+            if rank:
+                name = "get_rank"
+                arguments["type"] = rank
         timeout = self._timeout_for(name)
         try:
             async with asyncio.timeout(timeout):
@@ -220,7 +186,10 @@ class RepoToolExecutor:
     async def _search(self, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         q = str(arguments.get("q") or "").strip()
         limit = _clamp(arguments.get("limit"), self._max_items)
+        intent = detect_intent(q, arguments)
+        catalog_only = bool(self._settings and self._settings.catalog_filter_in_catalog)
         items = await self._backend.search_repos(
+            **intent.backend_params(catalog_only),
             q=q,
             language=_text(arguments.get("language")),
             category=_text(arguments.get("category")),
@@ -229,25 +198,40 @@ class RepoToolExecutor:
             sort="pushedAt" if arguments.get("sort") == "pushedAt" else "stars",
             limit=limit,
         )
-        return [repo_ref({**item, "source": "index", "indexed": True}) for item in items]
+        return [
+            repo_ref({**item, "source": "index", "indexed": True})
+            for item in items
+            if intent.accepts(item)
+        ]
 
     async def _get_repo(self, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         full_name = _text(arguments.get("fullName"))
         if not full_name:
             raise BackendError("fullName 不能为空")
         repo = await self._backend.get_repo(full_name)
+        if not CatalogIntent().accepts(repo):
+            return []
         return [repo_ref({**repo, "source": "index", "indexed": True})]
 
     async def _rank(self, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         rank_type = _text(arguments.get("type")) or "total"
-        if rank_type not in {"total", "weekly", "monthly", "new"}:
+        if rank_type not in get_args(RankType):
             rank_type = "total"
+        if rank_type == "skill_hot":
+            arguments = {**arguments, "poolType": "skill"}
+        elif rank_type.startswith("learn_"):
+            arguments = {**arguments, "poolType": "learnable", "track": rank_type[6:]}
+        intent = detect_intent("", arguments)
         items = await self._backend.get_rank(
             rank_type=rank_type,
             language=_text(arguments.get("language")),
             limit=_clamp(arguments.get("limit"), self._max_items),
         )
-        return [repo_ref({**item, "source": "index", "indexed": True}) for item in items]
+        return [
+            repo_ref({**item, "source": "index", "indexed": True})
+            for item in items
+            if intent.accepts(item)
+        ]
 
     async def _retrieve_repos(
         self, arguments: dict[str, Any]
@@ -263,17 +247,10 @@ class RepoToolExecutor:
         min_stars = _int(arguments.get("minStars"))
         platform = _text(arguments.get("platform"))
 
-        # 语义基础设施不可用时，优雅降级到关键词检索
-        if self._settings is None or self._vector is None or self._embedding is None:
-            fallback_refs = await self._search(
-                {
-                    "q": q,
-                    "language": language,
-                    "license": license_val,
-                    "minStars": min_stars,
-                    "limit": limit,
-                }
-            )
+        intent = detect_intent(q, arguments)
+
+        async def fallback() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+            refs = await self._search({**arguments, "limit": limit})
             return {
                 "items": [
                     {
@@ -283,10 +260,13 @@ class RepoToolExecutor:
                         "risks": ["语义检索不可用，已降级为关键词检索"],
                         "evidence": [],
                     }
-                    for r in fallback_refs
+                    for r in refs
                 ],
                 "degraded": True,
-            }, fallback_refs
+            }, refs
+
+        if self._settings is None or self._vector is None or self._embedding is None:
+            return await fallback()
 
         from app.graphs.match_graph import MatchRunner
 
@@ -302,6 +282,7 @@ class RepoToolExecutor:
         try:
             local_items, requirement = await runner.retrieve_candidates(
                 raw_text=q,
+                catalog=intent,
                 user_id=self._user_id,
                 language=language,
                 license=license_val,
@@ -311,32 +292,13 @@ class RepoToolExecutor:
             )
         except Exception as exc:
             logger.warning("retrieve_repos_degraded", error=type(exc).__name__)
-            fallback_refs = await self._search(
-                {
-                    "q": q,
-                    "language": language,
-                    "license": license_val,
-                    "minStars": min_stars,
-                    "limit": limit,
-                }
-            )
-            return {
-                "items": [
-                    {
-                        "repo": r,
-                        "fit": 0.5,
-                        "reasons": [],
-                        "risks": ["语义检索不可用，已降级为关键词检索"],
-                        "evidence": [],
-                    }
-                    for r in fallback_refs
-                ],
-                "degraded": True,
-            }, fallback_refs
+            return await fallback()
 
         normalized_items: list[dict[str, Any]] = []
         for item in local_items:
             repo = dict(item.get("repo") or {})
+            if not intent.accepts(repo):
+                continue
             repo["source"] = "index"
             repo["indexed"] = True
             normalized_items.append(
@@ -370,6 +332,9 @@ class RepoToolExecutor:
         web_supplemented = False
         if (
             self._settings.chat_web_fallback_enabled
+            # Web results cannot satisfy explicit catalog filters.
+            and not self._settings.catalog_filter_in_catalog
+            and not intent.backend_params(False)
             and self._reranker is not None
             and self._reranker.enabled
             and (need > 0 or high_quality < 3)
@@ -378,8 +343,7 @@ class RepoToolExecutor:
                 q=requirement.search_query or q,
                 keywords=requirement.keywords,
                 existing_names={
-                    str(item["repo"].get("fullName") or "").lower()
-                    for item in normalized_items
+                    str(item["repo"].get("fullName") or "").lower() for item in normalized_items
                 },
                 language=language,
             )
@@ -424,7 +388,7 @@ class RepoToolExecutor:
         seen = set(existing_names)
         for item in raw_items:
             name = str(item.get("fullName") or "").strip()
-            if not name or name.lower() in seen:
+            if not name or name.lower() in seen or not CatalogIntent().accepts(item):
                 continue
             seen.add(name.lower())
             deduped.append(item)
@@ -494,6 +458,8 @@ class RepoToolExecutor:
             repo = await self._backend.get_repo(full_name)
         except BackendError:
             return {"items": []}
+        if repo.get("inCatalog") is False:
+            return {"items": []}
         repo_id = _int(repo.get("id"))
         if not repo_id:
             return {"items": []}
@@ -510,7 +476,15 @@ class RepoToolExecutor:
         )
 
 
-class _SearchReposArgs(BaseModel):
+class _CatalogArgs(BaseModel):
+    poolType: Literal["learnable", "skill", "trending"] | None = None
+    track: Literal["agent", "backend", "fullstack"] | None = None
+    difficulty: Literal["beginner", "intermediate", "advanced"] | None = None
+    hasDockerCompose: bool | None = None
+    inCatalog: bool | None = None
+
+
+class _SearchReposArgs(_CatalogArgs):
     q: str = Field(description="关键词，可为中文；空串表示不限")
     language: str | None = Field(default=None, description="主语言，如 Python / Go / TypeScript")
     category: str | None = Field(default=None, description="分类 slug，如 ai、devtools")
@@ -525,12 +499,12 @@ class _GetRepoArgs(BaseModel):
 
 
 class _GetRankArgs(BaseModel):
-    type: str = Field(description="榜单类型：total / weekly / monthly / new")
+    type: RankType = Field(description="榜单类型")
     language: str | None = Field(default=None, description="按主语言筛选")
     limit: int | None = Field(default=None, ge=1, le=10, description="返回条数，最多 10")
 
 
-class _RetrieveReposArgs(BaseModel):
+class _RetrieveReposArgs(_CatalogArgs):
     q: str = Field(description="自然语言需求描述，可为中文")
     language: str | None = Field(default=None, description="主语言，如 Python / Go / TypeScript")
     license: str | None = Field(default=None, description="许可证，如 MIT、Apache-2.0")
@@ -545,9 +519,33 @@ class _SearchRepoDocsArgs(BaseModel):
     topK: int | None = Field(default=None, ge=1, le=6, description="返回证据条数，最多 6")
 
 
-def build_langchain_tools(
-    executor: RepoToolExecutor, settings: Settings
-) -> list[StructuredTool]:
+_TOOL_DEFINITIONS = {
+    "retrieve_repos": ("按自然语言需求语义检索开源仓库。", _RetrieveReposArgs),
+    "search_repo_docs": ("检索指定仓库 README 或 manifest 中的证据片段。", _SearchRepoDocsArgs),
+    "search_repos": ("按关键词与硬条件检索开源项目。", _SearchReposArgs),
+    "get_repo": ("按 fullName（owner/repo）获取仓库详情。", _GetRepoArgs),
+    "get_rank": (
+        "获取排行榜，learn_* 为可学习赛道，skill_hot 为热门技能，trending_* 为周/月热榜。",
+        _GetRankArgs,
+    ),
+}
+
+# Keep legacy chat and LangGraph argument types in sync.
+TOOL_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {**schema.model_json_schema(), "additionalProperties": False},
+        },
+    }
+    for name, (description, schema) in _TOOL_DEFINITIONS.items()
+    if name != "search_repo_docs"
+]
+
+
+def build_langchain_tools(executor: RepoToolExecutor, settings: Settings) -> list[StructuredTool]:
     """把 RepoToolExecutor 封装为 LangGraph 可并行调度的 StructuredTool 列表。"""
 
     def _wrap(name: str, description: str, schema: type[BaseModel]) -> StructuredTool:
@@ -569,45 +567,12 @@ def build_langchain_tools(
             response_format="content_and_artifact",
         )
 
-    tools: list[StructuredTool] = []
-    if settings.chat_retrieve_enabled:
-        tools.append(
-            _wrap(
-                "retrieve_repos",
-                "按自然语言需求语义检索开源仓库；本地库不足时会自动联网补充。",
-                _RetrieveReposArgs,
-            )
-        )
-    if settings.chat_doc_tool_enabled:
-        tools.append(
-            _wrap(
-                "search_repo_docs",
-                "检索指定仓库 README 或 manifest 中的证据片段，用于回答部署、功能、许可证等问题。",
-                _SearchRepoDocsArgs,
-            )
-        )
-    tools.extend(
-        [
-            _wrap(
-                "search_repos",
-                "在 GitStars 仓库库中按关键词与硬条件检索开源项目。"
-                "适合明确语言/许可/star 条件查询。",
-                _SearchReposArgs,
-            ),
-            _wrap(
-                "get_repo",
-                "按 fullName（owner/repo）获取单个仓库的详情。",
-                _GetRepoArgs,
-            ),
-            _wrap(
-                "get_rank",
-                "获取排行榜：total=按 star，weekly=最近一周活跃，"
-                "monthly=最近一月活跃，new=最新创建。",
-                _GetRankArgs,
-            ),
-        ]
-    )
-    return tools
+    return [
+        _wrap(name, description, schema)
+        for name, (description, schema) in _TOOL_DEFINITIONS.items()
+        if (name != "retrieve_repos" or settings.chat_retrieve_enabled)
+        and (name != "search_repo_docs" or settings.chat_doc_tool_enabled)
+    ]
 
 
 def _clamp(value: Any, maximum: int, *, default: int = 6) -> int:

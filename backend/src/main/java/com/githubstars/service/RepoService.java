@@ -10,11 +10,10 @@ import com.githubstars.dto.GithubSearchItem;
 import com.githubstars.dto.PageResult;
 import com.githubstars.dto.ReadmeSummary;
 import com.githubstars.dto.RepoResponse;
-import com.githubstars.entity.RepoTag;
+import com.githubstars.config.CatalogProperties;
 import com.githubstars.entity.Repository;
 import com.githubstars.entity.Tag;
 import com.githubstars.exception.RepoNotFoundException;
-import com.githubstars.mapper.RepoTagMapper;
 import com.githubstars.mapper.RepositoryMapper;
 import com.githubstars.mapper.TagMapper;
 import org.slf4j.Logger;
@@ -41,7 +40,7 @@ public class RepoService {
 
     private final RepositoryMapper repositoryMapper;
     private final TagMapper tagMapper;
-    private final RepoTagMapper repoTagMapper;
+    private final CatalogProperties catalog;
     private final RepoAssembler assembler;
     private final Categorizer categorizer;
     private final CacheService cacheService;
@@ -49,13 +48,13 @@ public class RepoService {
     private final ReadmeSummarizer readmeSummarizer;
     private final RepoBm25Index bm25Index;
 
-    public RepoService(RepositoryMapper repositoryMapper, TagMapper tagMapper, RepoTagMapper repoTagMapper,
+    public RepoService(RepositoryMapper repositoryMapper, TagMapper tagMapper, CatalogProperties catalog,
                        RepoAssembler assembler, Categorizer categorizer, CacheService cacheService,
                        GithubClient githubClient, ReadmeSummarizer readmeSummarizer,
                        RepoBm25Index bm25Index) {
         this.repositoryMapper = repositoryMapper;
         this.tagMapper = tagMapper;
-        this.repoTagMapper = repoTagMapper;
+        this.catalog = catalog;
         this.assembler = assembler;
         this.categorizer = categorizer;
         this.cacheService = cacheService;
@@ -66,7 +65,7 @@ public class RepoService {
 
     public RepoResponse getRepo(String fullName) {
         String normalized = normalizeFullName(fullName);
-        String key = "repo:detail:" + normalized;
+        String key = cacheService.catalogKey("repo:detail:" + normalized);
         return cacheService.get(key, RepoResponse.class).orElseGet(() -> {
             Repository repo = findRepo(normalized);
             RepoResponse response = assembler.toResponse(repo);
@@ -102,7 +101,7 @@ public class RepoService {
     public List<RepoResponse> similarRepos(String fullName, int limit) {
         String normalized = normalizeFullName(fullName);
         int effectiveLimit = Math.min(Math.max(limit, 1), 20);
-        String key = "repo:similar:" + normalized + ":" + effectiveLimit;
+        String key = cacheService.catalogKey("repo:similar:" + normalized + ":" + effectiveLimit);
         return cacheService.get(key, new TypeReference<List<RepoResponse>>() {})
                 .orElseGet(() -> {
                     Repository base = findRepo(normalized);
@@ -126,13 +125,21 @@ public class RepoService {
     public PageResult<RepoResponse> listRepos(String q, String category, String language, String topic,
                                               String platform, String license,
                                               String sort, String order, int page, int size) {
-        LambdaQueryWrapper<Repository> wrapper = new LambdaQueryWrapper<>();
+        return listRepos(q, category, language, topic, platform, license, sort, order, page, size,
+                CatalogFilter.of(null, null));
+    }
+
+    public PageResult<RepoResponse> listRepos(String q, String category, String language, String topic,
+                                              String platform, String license, String sort, String order,
+                                              int page, int size, CatalogFilter filters) {
+        LambdaQueryWrapper<Repository> wrapper = filters.query(catalog.visibility(null));
 
         if (q != null && !q.isBlank()) {
             String like = q.trim();
             wrapper.and(w -> w.like(Repository::getFullName, like)
                     .or().like(Repository::getName, like)
-                    .or().like(Repository::getDescription, like));
+                    .or().like(Repository::getDescription, like)
+                    .or().like(Repository::getDescriptionZh, like));
         }
         if (category != null && !category.isBlank()) {
             wrapper.eq(Repository::getCategory, category);
@@ -146,13 +153,7 @@ public class RepoService {
         if (license != null && !license.isBlank()) {
             wrapper.eq(Repository::getLicense, license.trim());
         }
-        if (topic != null && !topic.isBlank()) {
-            List<Long> repoIds = repoIdsByTopic(topic);
-            if (repoIds.isEmpty()) {
-                return new PageResult<>(List.of(), 0, page, size);
-            }
-            wrapper.in(Repository::getId, repoIds);
-        }
+        CatalogFilter.matchTopic(wrapper, topic, categorizer);
 
         // 同值按唯一主键稳定分页，同向排序可利用 InnoDB 二级索引隐含的主键顺序。
         wrapper.orderBy(true, "asc".equalsIgnoreCase(order), sortColumn(sort), Repository::getId);
@@ -236,17 +237,34 @@ public class RepoService {
      * AI 工具调用专用检索：BM25 关键词召回 + 硬条件过滤，返回精简列表（无分页）。
      */
     public List<RepoResponse> searchForAi(String q, String language, String category, String license,
-                                          String platform, Integer minStars, String sort, int limit) {
+                                          String platform, CatalogFilter filters, Boolean inCatalog, String sort, int limit) {
         int effectiveLimit = Math.min(Math.max(limit, 1), 60);
         String resolvedLanguage = (language == null || language.isBlank())
                 ? null
                 : resolveLanguage(language);
+        Boolean visible = catalog.visibility(inCatalog);
+        var query = filters.query(visible)
+                .eq(resolvedLanguage != null, Repository::getLanguage, resolvedLanguage)
+                .eq(category != null && !category.isBlank(), Repository::getCategory, category)
+                .eq(license != null && !license.isBlank(), Repository::getLicense, license)
+                .eq(platform != null && !platform.isBlank(), Repository::getPlatform, platform)
+                .eq(Repository::getArchived, 0).eq(Repository::getDisabled, 0);
+        // Explicit shadow queries never populate the public index.
+        if (q == null || q.isBlank() || (catalog.filterInCatalog() && Boolean.FALSE.equals(visible))) {
+            if (q != null && !q.isBlank()) {
+                query.and(w -> w.like(Repository::getFullName, q).or().like(Repository::getDescription, q)
+                        .or().like(Repository::getDescriptionZh, q)
+                        .or().like(Repository::getTopics, q));
+            }
+            query.orderByDesc(sortColumn(sort), Repository::getId).last("LIMIT " + effectiveLimit);
+            return repositoryMapper.selectList(query).stream().map(assembler::toResponse).toList();
+        }
         List<Long> ids = bm25Index.search(q, resolvedLanguage, category, license, platform,
-                minStars, effectiveLimit);
+                filters, visible, effectiveLimit);
         if (ids.isEmpty()) {
             return List.of();
         }
-        Map<Long, Repository> byId = repositoryMapper.selectBatchIds(ids).stream()
+        Map<Long, Repository> byId = repositoryMapper.selectList(query.in(Repository::getId, ids)).stream()
                 .collect(Collectors.toMap(Repository::getId, repo -> repo, (left, right) -> left));
         return ids.stream()
                 .map(byId::get)
@@ -266,6 +284,7 @@ public class RepoService {
 
     private List<Repository> similarPool(Repository base) {
         LambdaQueryWrapper<Repository> wrapper = new LambdaQueryWrapper<Repository>()
+                .eq(catalog.filterInCatalog(), Repository::getInCatalog, true)
                 .ne(Repository::getId, base.getId());
         if (base.getCategory() != null && base.getPlatform() != null) {
             wrapper.and(w -> w.eq(Repository::getCategory, base.getCategory())
@@ -312,22 +331,16 @@ public class RepoService {
 
     private String resolveLanguage(String language) {
         Tag tag = tagMapper.selectOne(new LambdaQueryWrapper<Tag>()
-                .eq(Tag::getSlug, categorizer.slugify(language))
+                .eq(Tag::getSlug, categorizer.slugifyLanguage(language))
                 .eq(Tag::getType, "language"));
-        return tag != null ? tag.getName() : language;
-    }
-
-    private List<Long> repoIdsByTopic(String topic) {
-        Tag tag = tagMapper.selectOne(new LambdaQueryWrapper<Tag>()
-                .eq(Tag::getSlug, categorizer.slugify(topic))
-                .eq(Tag::getType, "topic"));
-        if (tag == null) {
-            return List.of();
-        }
-        return repoTagMapper.selectList(new LambdaQueryWrapper<RepoTag>().eq(RepoTag::getTagId, tag.getId()))
-                .stream()
-                .map(RepoTag::getRepoId)
-                .collect(Collectors.toList());
+        return switch (categorizer.slugifyLanguage(language)) {
+            case "c" -> "C";
+            case "cpp" -> "C++";
+            case "csharp" -> "C#";
+            case "fsharp" -> "F#";
+            case "jupyter-notebook" -> "Jupyter Notebook";
+            default -> tag != null ? tag.getName() : language;
+        };
     }
 
     private SFunction<Repository, ?> sortColumn(String sort) {
@@ -335,6 +348,10 @@ public class RepoService {
             return Repository::getStars;
         }
         return switch (sort) {
+            case "learnScore" -> Repository::getLearnScore;
+            case "starDelta7d" -> Repository::getStarDelta7d;
+            case "starDelta30d" -> Repository::getStarDelta30d;
+            case "velocity" -> Repository::getVelocityScore;
             case "forks" -> Repository::getForks;
             case "pushed", "pushedAt" -> Repository::getPushedAt;
             case "created" -> Repository::getCreatedAt;

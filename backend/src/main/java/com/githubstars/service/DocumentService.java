@@ -2,6 +2,7 @@ package com.githubstars.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.githubstars.config.CatalogProperties;
 import com.githubstars.dto.IndexRepoItem;
 import com.githubstars.dto.IndexRepoPage;
 import com.githubstars.dto.PendingDocItem;
@@ -36,46 +37,51 @@ public class DocumentService {
     private final RepositoryMapper repositoryMapper;
     private final RepoAssembler assembler;
 
+    private final CatalogProperties catalog;
+
     public DocumentService(RepoDocumentMapper documentMapper, RepositoryMapper repositoryMapper,
-                           RepoAssembler assembler) {
+                           RepoAssembler assembler, CatalogProperties catalog) {
+        this.catalog = catalog;
         this.documentMapper = documentMapper;
         this.repositoryMapper = repositoryMapper;
         this.assembler = assembler;
     }
 
-    public IndexRepoPage listIndexRepos(Long cursor, int limit) {
+    public IndexRepoPage listIndexRepos(Long cursor, int limit, String poolType, String track,
+                                        Boolean inCatalog, Integer targetCatalogVersion) {
         int pageSize = Math.min(Math.max(limit, 1), 500);
         long after = cursor == null ? 0L : cursor;
+        // Approved overlaps keep V1 visibility and may still carry stale V1 archive flags.
+        boolean targeted = targetCatalogVersion != null;
         List<Repository> repos = repositoryMapper.selectList(
-                new LambdaQueryWrapper<Repository>()
+                CatalogFilter.of(poolType, track).query(targeted ? null : catalog.visibility(inCatalog))
+                        .eq(targeted, Repository::getCatalogVersion, targetCatalogVersion)
                         .gt(Repository::getId, after)
-                        .eq(Repository::getArchived, 0)
-                        .eq(Repository::getDisabled, 0)
+                        .eq(!targeted, Repository::getArchived, 0)
+                        .eq(!targeted, Repository::getDisabled, 0)
                         .orderByAsc(Repository::getId)
                         .last("LIMIT " + pageSize));
+        if (repos.isEmpty()) return new IndexRepoPage(List.of(), null);
+        Map<Long, String> etags = documentMapper.selectList(new LambdaQueryWrapper<RepoDocument>()
+                        .select(RepoDocument::getRepoId, RepoDocument::getEtag)
+                        .eq(RepoDocument::getKind, KIND_README)
+                        .in(RepoDocument::getRepoId, repos.stream().map(Repository::getId).toList()))
+                .stream().filter(document -> document.getEtag() != null)
+                .collect(Collectors.toMap(RepoDocument::getRepoId, RepoDocument::getEtag));
         List<IndexRepoItem> items = repos.stream()
                 .map(repo -> new IndexRepoItem(repo.getId(), repo.getFullName(), repo.getDefaultBranch(),
-                        repo.getPushedAt(), repo.getReadmeSha(), null, repo.getDocsIndexedAt(),
+                        repo.getPushedAt(), repo.getReadmeSha(), etags.get(repo.getId()), repo.getDocsIndexedAt(),
                         repo.getLanguage(), repo.getCategory(), repo.getLicense(), repo.getPlatform(),
                         repo.getStars(), repo.getForks(), repo.getLatestReleaseAt(),
-                        repo.getRepoSummary(), repo.getDescription()))
-                .toList();
-        if (!items.isEmpty()) {
-            Map<Long, String> etags = documentMapper.selectList(new LambdaQueryWrapper<RepoDocument>()
-                            .eq(RepoDocument::getKind, KIND_README)
-                            .in(RepoDocument::getRepoId, items.stream().map(IndexRepoItem::repoId).toList()))
-                    .stream()
-                    .filter(document -> document.getEtag() != null)
-                    .collect(Collectors.toMap(RepoDocument::getRepoId, RepoDocument::getEtag));
-            items = items.stream()
-                    .map(item -> new IndexRepoItem(item.repoId(), item.fullName(), item.defaultBranch(),
-                            item.pushedAt(), item.readmeSha(), etags.get(item.repoId()), item.docsIndexedAt(),
-                            item.language(), item.category(), item.license(), item.platform(), item.stars(),
-                            item.forks(), item.latestReleaseAt(), item.repoSummary(),
-                            item.description()))
-                    .toList();
-        }
-        Long nextCursor = items.isEmpty() ? null : items.get(items.size() - 1).repoId();
+                        repo.getRepoSummary(), repo.getDescription(),
+                        repo.getDescriptionZh(), repo.getDescriptionZhHash(),
+                        assembler.parseTopics(repo.getTopics()), repo.getSizeKb(), Integer.valueOf(1).equals(repo.getArchived()),
+                        repo.getPoolType(), repo.getTrack(),
+                        assembler.parseTopics(repo.getTracks()), repo.getSkillKind(), repo.getDifficulty(),
+                        repo.getDeployMode(), repo.getLearnScore(), repo.getHasDockerCompose(),
+                        !Boolean.FALSE.equals(repo.getInCatalog()), repo.getStarDelta7d(), repo.getStarDelta30d(),
+                        repo.getDeltaSource(), repo.getCatalogVersion())).toList();
+        Long nextCursor = items.get(items.size() - 1).repoId();
         return new IndexRepoPage(items, nextCursor);
     }
 
@@ -83,12 +89,16 @@ public class DocumentService {
      * 语言检测回填：返回尚未检测（lang_checked_at 为空）或翻译失败（lang=2）的 README。
      * 由 ingest-worker 定期拉取，翻译成功后回写 content 与 lang。
      */
-    public PendingDocPage listPendingLangDocs(Long cursor, int limit) {
+    public PendingDocPage listPendingLangDocs(Long cursor, int limit, Integer targetCatalogVersion) {
         int pageSize = Math.min(Math.max(limit, 1), 50);
         long after = cursor == null ? 0L : cursor;
         List<RepoDocument> docs = documentMapper.selectList(
                 new LambdaQueryWrapper<RepoDocument>()
                         .eq(RepoDocument::getKind, KIND_README)
+                        .apply(targetCatalogVersion != null,
+                                "repo_id IN (SELECT id FROM repositories WHERE catalog_version={0})", targetCatalogVersion)
+                        .inSql(targetCatalogVersion == null && catalog.filterInCatalog(), RepoDocument::getRepoId,
+                                "SELECT id FROM repositories WHERE in_catalog=1")
                         .gt(RepoDocument::getRepoId, after)
                         .isNotNull(RepoDocument::getContent)
                         .ne(RepoDocument::getContent, "")
@@ -110,7 +120,11 @@ public class DocumentService {
                     return new PendingDocItem(doc.getRepoId(), repo.getFullName(), doc.getSourceUrl(),
                             doc.getSha(), doc.getEtag(), doc.getContent(), doc.getTokenCount(),
                             doc.getLang(), repo.getPushedAt(), repo.getLanguage(), repo.getCategory(),
-                            repo.getLicense(), repo.getPlatform(), repo.getStars());
+                            repo.getLicense(), repo.getPlatform(), repo.getStars(),
+                            repo.getDescription(), repo.getDescriptionZh(), repo.getDescriptionZhHash(),
+                            repo.getPoolType(), repo.getTrack(), assembler.parseTopics(repo.getTracks()),
+                            repo.getSkillKind(), repo.getDifficulty(), repo.getDeployMode(), repo.getLearnScore(),
+                            repo.getHasDockerCompose(), !Boolean.FALSE.equals(repo.getInCatalog()), repo.getCatalogVersion());
                 })
                 .toList();
         Long nextCursor = docs.get(docs.size() - 1).getRepoId();
@@ -201,6 +215,25 @@ public class DocumentService {
                 .set(Repository::getSummaryGeneratedAt, LocalDateTime.now()));
     }
 
+    public void updateDescriptionZh(Long repoId, String translation, String sourceHash) {
+        Repository repo = repositoryMapper.selectById(repoId);
+        if (repo == null || repo.getDescription() == null || repo.getDescription().isBlank()) {
+            throw new IllegalArgumentException("仓库或原简介不存在");
+        }
+        String hash = Descriptions.hash(repo.getDescription());
+        if (sourceHash != null && !hash.equals(sourceHash)) {
+            throw new IllegalArgumentException("仓库简介已变更");
+        }
+        // Match bytes, including case, even on a case-insensitive MySQL collation.
+        int updated = repositoryMapper.update(null, new LambdaUpdateWrapper<Repository>()
+                .eq(Repository::getId, repoId)
+                .apply("BINARY description = BINARY {0}", repo.getDescription())
+                .set(Repository::getDescriptionZh, translation.strip())
+                .set(Repository::getDescriptionZhHash, hash)
+                .set(Repository::getDescriptionZhAt, LocalDateTime.now()));
+        if (updated == 0) throw new IllegalArgumentException("仓库简介已变更");
+    }
+
     public void markIndexed(List<Long> repoIds) {
         if (repoIds == null || repoIds.isEmpty()) {
             return;
@@ -224,7 +257,8 @@ public class DocumentService {
             return List.of();
         }
         List<Repository> repos = repositoryMapper.selectList(
-                new LambdaQueryWrapper<Repository>().in(Repository::getFullName, unique));
+                new LambdaQueryWrapper<Repository>().eq(catalog.filterInCatalog(), Repository::getInCatalog, true)
+                        .in(Repository::getFullName, unique));
         Set<String> requested = Set.copyOf(unique);
         return repos.stream()
                 .filter(repo -> requested.contains(repo.getFullName()))

@@ -17,18 +17,21 @@ import {
 
 import ChatLauncher from '@/components/ChatLauncher';
 import ExamplePrompts, { type ExamplePrompt } from '@/components/ExamplePrompts';
+import RankRow from '@/components/rank-row';
 import RepoCard from '@/components/repo-card';
 import SampleDossier from '@/components/sample-dossier';
 import SectionHeading from '@/components/section-heading';
-import { fetchMeta, fetchRank } from '@/lib/api';
+import { fetchMeta, fetchRank, fetchRankOverview } from '@/lib/api';
+import { deltaNote, TRACK_LABELS } from '@/lib/labels';
+import type { RankOverview, Repo } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 const examples: ExamplePrompt[] = [
-  { label: '自托管团队知识库', query: '帮我找一个可 Docker 自托管的中文知识库' },
-  { label: '本地 AI 笔记工具', query: '有没有本地优先、支持 AI 摘要的笔记工具？' },
-  { label: 'Docker 监控面板', query: '推荐一个可 Docker 部署的监控面板' },
-  { label: '中文全文检索', query: '哪些开源项目支持中文全文检索并且许可宽松？' },
+  { label: 'Agent 与 RAG 入门', query: '推荐能在本地跑起来的 Agent 或 RAG 小项目，应该先读哪部分代码？' },
+  { label: 'Spring Boot 或 Go 后端', query: '想练习登录鉴权和缓存，有哪些适合学生的 Spring Boot 或 Go 后端项目？' },
+  { label: 'Docker Compose 全栈', query: '帮我找能用 Docker Compose 启动的全栈项目，适合作为毕业设计的起点。' },
+  { label: 'Claude Code Skill 与 MCP', query: '有哪些辅助读代码的 Claude Code Skill 或 MCP Server？如何在本地使用？' },
 ];
 
 const FLOW = [
@@ -52,11 +55,73 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   其他: Boxes,
 };
 
+function Cards({ items }: { items: Repo[] }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {items.map((repo) => <RepoCard key={repo.id} repo={repo} />)}
+    </div>
+  );
+}
+
+function Highlights({ overview }: { overview: RankOverview }) {
+  const groups = [
+    { track: 'agent', items: overview.learnAgent },
+    { track: 'backend', items: overview.learnBackend },
+    { track: 'fullstack', items: overview.learnFullstack },
+  ] as const;
+  const weekly = overview.trendingWeekly.slice(0, 5);
+  return (
+    <>
+      <section className="flex flex-col gap-5">
+        <SectionHeading index="02" title="可学习项目精选" />
+        <div className="grid gap-3 lg:grid-cols-3">
+          {groups.map(({ track, items }) => (
+            <div key={track} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+                <h3 className="text-sm font-medium">{TRACK_LABELS[track]}</h3>
+                <Link href={`/rank?type=learn_${track}`} className="text-xs text-primary hover:underline">
+                  查看榜单<span className="sr-only">（{TRACK_LABELS[track]}）</span>
+                </Link>
+              </div>
+              {items.slice(0, 3).map((repo, index) => (
+                <RankRow key={repo.id} repo={repo} rank={index + 1} compact />
+              ))}
+              {!items.length ? <p className="p-3 text-xs text-muted-foreground">暂无精选项目</p> : null}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {overview.hotSkills.length > 0 ? (
+        <section className="flex flex-col gap-5">
+          <SectionHeading index="03" title="热门 Skill & MCP" href="/rank?type=skill_hot" actionLabel="查看榜单" />
+          <Cards items={overview.hotSkills.slice(0, 6)} />
+        </section>
+      ) : null}
+
+      {weekly.length > 0 ? (
+        <section className="flex flex-col gap-3">
+          <SectionHeading index="04" title="本周热榜风向标" href="/rank?type=trending_weekly" actionLabel="查看榜单" />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {['近 7 天 Star 变化', deltaNote(weekly, overview.deltaMode, overview.snapshotDate)].filter(Boolean).join(' · ')}
+          </p>
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            {weekly.map((repo, index) => (
+              <RankRow key={repo.id} repo={repo} rank={index + 1} compact />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
 export default async function HomePage() {
-  const [hotRepos, meta] = await Promise.all([
-    fetchRank('total', undefined, 9),
-    fetchMeta(),
+  const [overview, meta] = await Promise.all([
+    fetchRankOverview(),
+    fetchMeta().catch(() => null),
   ]);
+  const fallback = overview ? [] : await fetchRank('total', undefined, 9).catch(() => []);
 
   return (
     <div className="flex flex-col gap-14 sm:gap-16">
@@ -77,8 +142,7 @@ export default async function HomePage() {
               有个想法，先问一句。
             </h1>
             <p className="max-w-xl text-body text-muted-foreground">
-              首页只负责入口：写下一句话需求，进入 01 AI 对话，由 AI 检索仓库档案并给出带证据的回答；
-              需要可核对的候选清单时，再走 04 语义匹配。
+              想写第一个 Agent，还是在找全栈毕设选题？告诉 AI 你会的语言和本地环境，找几个能跑起来、读得懂的开源项目。
             </p>
 
             <ChatLauncher />
@@ -89,42 +153,36 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <section className="flex flex-col gap-4">
-        <SectionHeading index="01" title="浏览分类" href="/repos" actionLabel="全部分类" />
-        <div className="flex flex-wrap gap-2">
-          {meta.categories.map((category) => {
-            const Icon = CATEGORY_ICONS[category.slug] ?? Boxes;
-            return (
-              <Link
-                key={category.slug}
-                href={`/repos?category=${encodeURIComponent(category.slug)}`}
-                className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-              >
-                <Icon className="size-4 text-primary" aria-hidden />
-                {category.name}
-                <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                  {category.count}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+      {meta && meta.categories.length > 0 ? (
+        <section className="flex flex-col gap-4">
+          <SectionHeading index="01" title="浏览分类" href="/repos?pool=all" actionLabel="全部分类" />
+          <div className="flex flex-wrap gap-2">
+            {meta.categories.map((category) => {
+              const Icon = CATEGORY_ICONS[category.slug] ?? Boxes;
+              return (
+                <Link
+                  key={category.slug}
+                  href={`/repos?category=${encodeURIComponent(category.slug)}`}
+                  className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                >
+                  <Icon className="size-4 text-primary" aria-hidden />
+                  {category.name}
+                  <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                    {category.count}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
-      <section className="flex flex-col gap-5">
-        <SectionHeading
-          index="02"
-          title="热门开源项目推荐"
-          count={hotRepos.length}
-          href="/rank"
-          actionLabel="查看排行榜"
-        />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {hotRepos.map((repo) => (
-            <RepoCard key={repo.id} repo={repo} />
-          ))}
-        </div>
-      </section>
+      {overview ? <Highlights overview={overview} /> : fallback.length > 0 ? (
+        <section className="flex flex-col gap-5">
+          <SectionHeading index="02" title="热门开源项目" href="/rank?type=total" actionLabel="查看榜单" />
+          <Cards items={fallback} />
+        </section>
+      ) : null}
 
       <section className="flex flex-col gap-5">
         <SectionHeading

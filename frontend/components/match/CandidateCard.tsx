@@ -14,7 +14,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import { platformLabel } from '@/lib/labels';
+import { platformLabel, repoDescription } from '@/lib/labels';
 import type { ConditionStatus, MatchCandidate } from '@/lib/match';
 
 const STATUS_META: Record<
@@ -62,6 +62,7 @@ export default function CandidateCard({
 }) {
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const { repo } = candidate;
+  const description = repoDescription(repo);
   const platform = platformLabel(repo.platform);
   const fitPercent = Math.round(candidate.fit * 100);
 
@@ -98,9 +99,9 @@ export default function CandidateCard({
               ★ {formatCount(repo.stars)}
             </span>
           </div>
-          {repo.description ? (
+          {description ? (
             <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-              {repo.description}
+              {description}
             </p>
           ) : null}
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">

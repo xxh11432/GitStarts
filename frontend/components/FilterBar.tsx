@@ -7,6 +7,7 @@ import { Filter, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   Select,
   SelectContent,
@@ -23,29 +24,34 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { cn } from '@/lib/utils';
+import { DEPLOY_MODE_LABELS, DIFFICULTY_LABELS, SKILL_KIND_LABELS, TRACK_LABELS } from '@/lib/labels';
+import {
+  activeFilterCount, CATALOG_SORTS, hasCatalog, option, POOLS, reposHref, SORTS, type RepoFilters,
+} from '@/lib/repo-query';
 import type { MetaResponse } from '@/lib/types';
 
-interface CurrentFilters {
-  q?: string;
-  category?: string;
-  language?: string;
-  topic?: string;
-  platform?: string;
-  license?: string;
-  sort?: string;
-  order?: string;
-  view?: string;
-}
-
 const LICENSES = ['MIT', 'Apache-2.0', 'GPL-3.0', 'AGPL-3.0', 'BSD-3-Clause', 'MPL-2.0'];
-const SORTS = [
-  { value: 'stars', label: 'Stars 最多' },
-  { value: 'active', label: '活跃度优先' },
-  { value: 'pushedAt', label: '最近更新' },
-  { value: 'created', label: '最新创建' },
-  { value: 'forks', label: 'Fork 最多' },
-];
+
+function CatalogSelect<T extends string>({ label, labels, value, onSelect }: {
+  label: string;
+  labels: Record<T, string>;
+  value?: T;
+  onSelect: (value?: T) => void;
+}) {
+  return (
+    <Select value={value ?? 'any'} onValueChange={(raw) => onSelect(option(labels, raw))}>
+      <SelectTrigger aria-label={label} className="h-9 rounded-lg text-xs">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="any">全部{label}</SelectItem>
+        {Object.entries<string>(labels).map(([key, text]) => (
+          <SelectItem key={key} value={key}>{text}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 function FilterGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -97,26 +103,18 @@ export default function FilterBar({
   current = {},
 }: {
   meta: MetaResponse;
-  current?: CurrentFilters;
+  current?: RepoFilters;
 }) {
   const router = useRouter();
   const [keyword, setKeyword] = useState(current.q ?? '');
   const [open, setOpen] = useState(false);
-  const activeCount = [current.category, current.language, current.platform, current.license].filter(
-    Boolean,
-  ).length;
+  const activeCount = activeFilterCount(current);
+  const catalog = hasCatalog(meta);
+  const sorts = catalog ? { ...CATALOG_SORTS, ...SORTS } : SORTS;
 
-  function navigate(overrides: Partial<CurrentFilters>) {
-    const merged: CurrentFilters = { ...current, ...overrides };
-    const qs = new URLSearchParams();
-    Object.entries(merged).forEach(([key, value]) => {
-      if (value) {
-        qs.set(key, value);
-      }
-    });
-    const suffix = qs.toString();
+  function navigate(overrides: RepoFilters) {
     setOpen(false);
-    router.push(`/repos${suffix ? `?${suffix}` : ''}`);
+    router.push(reposHref({ ...current, ...overrides }));
   }
 
   function submitSearch(event: React.FormEvent<HTMLFormElement>) {
@@ -148,6 +146,40 @@ export default function FilterBar({
           </Button>
         </div>
       </form>
+
+      {catalog ? (
+        <FilterGroup label="Catalog / 项目类型">
+          <ChipGroup
+            items={Object.entries(POOLS).map(([value, label]) => ({ value, label }))}
+            active={current.pool}
+            onSelect={(value) => navigate({
+              pool: option(POOLS, value) ?? 'all',
+              skillKind: undefined,
+              track: undefined,
+              difficulty: undefined,
+            })}
+          />
+          {current.pool === 'skill' ? (
+            <CatalogSelect label="技能类型" labels={SKILL_KIND_LABELS} value={current.skillKind}
+              onSelect={(skillKind) => navigate({ skillKind })} />
+          ) : null}
+          {current.pool === 'learnable' || current.pool === 'all' ? (
+            <div className="grid grid-cols-2 gap-2">
+              <CatalogSelect label="方向" labels={TRACK_LABELS} value={current.track}
+                onSelect={(track) => navigate({ track })} />
+              <CatalogSelect label="难度" labels={DIFFICULTY_LABELS} value={current.difficulty}
+                onSelect={(difficulty) => navigate({ difficulty })} />
+            </div>
+          ) : null}
+          <CatalogSelect label="部署方式" labels={DEPLOY_MODE_LABELS} value={current.deployMode}
+            onSelect={(deployMode) => navigate({ deployMode })} />
+          <Label className="flex items-center justify-between gap-2 text-xs">
+            仅看 Docker Compose
+            <Switch checked={current.hasDockerCompose === true}
+              onCheckedChange={(checked) => navigate({ hasDockerCompose: checked || undefined })} />
+          </Label>
+        </FilterGroup>
+      ) : null}
 
       {meta.platforms.length > 0 ? (
         <FilterGroup label="Platform / 平台">
@@ -224,15 +256,15 @@ export default function FilterBar({
           </Label>
           <Select
             value={current.sort ?? 'stars'}
-            onValueChange={(value) => navigate({ sort: value, order: 'desc' })}
+            onValueChange={(value) => navigate({ sort: option(sorts, value), order: 'desc' })}
           >
             <SelectTrigger className="h-9 rounded-lg text-[12px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {SORTS.map((sort) => (
-                <SelectItem key={sort.value} value={sort.value}>
-                  {sort.label}
+              {Object.entries(sorts).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -248,6 +280,7 @@ export default function FilterBar({
           className="justify-start rounded-lg px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
           onClick={() => {
             setKeyword('');
+            setOpen(false);
             router.push('/repos');
           }}
         >
@@ -278,9 +311,9 @@ export default function FilterBar({
             <div className="mt-5">{fields}</div>
           </SheetContent>
         </Sheet>
-        {activeCount > 0 || current.q ? (
+        {activeCount > 0 ? (
           <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-            {activeCount + (current.q ? 1 : 0)} 项已应用
+            {activeCount} 项已应用
           </span>
         ) : null}
       </div>
@@ -295,7 +328,7 @@ export default function FilterBar({
               <span className="font-mono text-[10px] text-primary">{activeCount} active</span>
             ) : null}
           </div>
-          <div className={cn('p-4')}>{fields}</div>
+          <div className="max-h-[calc(100dvh-9rem)] overflow-y-auto p-4">{fields}</div>
         </div>
       </aside>
     </>

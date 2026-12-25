@@ -9,9 +9,10 @@ import {
   Terminal,
 } from 'lucide-react';
 
+import RepoBadges from '@/components/repo-badges';
 import RepoBookmarkButton from '@/components/repo-bookmark';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { languageColor, platformLabel } from '@/lib/labels';
+import { languageColor, platformLabel, repoDescription } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
@@ -61,10 +62,12 @@ function RepoPlatforms({ repo }: { repo: Repo }) {
 
 export default function RepoCard({
   repo,
+  monthly = false,
   authenticated = false,
   favorite,
 }: {
   repo: Repo;
+  monthly?: boolean;
   authenticated?: boolean;
   favorite?: { favorited: boolean; id?: number };
 }) {
@@ -100,12 +103,13 @@ export default function RepoCard({
             </span>
           </div>
           <p className="mt-1.5 line-clamp-2 min-h-[2.4em] text-[12px] leading-relaxed text-muted-foreground">
-            {repo.description || '暂无描述'}
+            {repoDescription(repo) || '暂无描述'}
           </p>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <div className="my-3 flex flex-wrap items-center gap-1.5">
+        <RepoBadges repo={repo} monthly={monthly} />
         {repo.latestReleaseTag ? (
           <span
             title={repo.latestReleaseAt ? `发布于 ${repo.latestReleaseAt.slice(0, 10)}` : undefined}

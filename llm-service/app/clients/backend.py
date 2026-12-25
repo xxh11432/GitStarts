@@ -58,6 +58,7 @@ class BackendClient:
         self._base_url = f"{settings.backend_url.rstrip('/')}/api"
         self._internal_token = settings.internal_token
         self._timeout = settings.backend_timeout_seconds
+        self._index_target = settings.catalog_index_target_version
 
     def _headers(self) -> dict[str, str]:
         headers = {"X-Internal-Token": self._internal_token}
@@ -250,6 +251,11 @@ class BackendClient:
         license: str | None = None,
         platform: str | None = None,
         min_stars: int | None = None,
+        pool_type: str | None = None,
+        track: str | None = None,
+        difficulty: str | None = None,
+        has_docker_compose: bool | None = None,
+        in_catalog: bool | None = None,
         sort: str = "stars",
         limit: int = 10,
     ) -> list[dict[str, Any]]:
@@ -263,6 +269,11 @@ class BackendClient:
                 "license": license,
                 "platform": platform,
                 "minStars": min_stars,
+                "poolType": pool_type,
+                "track": track,
+                "difficulty": difficulty,
+                "hasDockerCompose": has_docker_compose,
+                "inCatalog": in_catalog,
                 "sort": sort,
                 "limit": limit,
             },
@@ -292,7 +303,7 @@ class BackendClient:
         return await self._request(
             "GET",
             "/internal/index/repos",
-            params={"cursor": cursor, "limit": limit},
+            params={"cursor": cursor, "limit": limit, "targetCatalogVersion": self._index_target},
         )
 
     async def upsert_repo_document(
@@ -335,6 +346,15 @@ class BackendClient:
             json_body={"summary": summary},
         )
 
+    async def update_repo_description_zh(
+        self, repo_id: int, description_zh: str, source_hash: str
+    ) -> None:
+        await self._request(
+            "POST",
+            f"/internal/repos/{repo_id}/description-zh",
+            json_body={"descriptionZh": description_zh, "sourceHash": source_hash},
+        )
+
     async def list_pending_docs(
         self, *, cursor: int | None = None, limit: int = 10
     ) -> dict[str, Any]:
@@ -342,7 +362,7 @@ class BackendClient:
         return await self._request(
             "GET",
             "/internal/repo-documents/pending",
-            params={"cursor": cursor, "limit": limit},
+            params={"cursor": cursor, "limit": limit, "targetCatalogVersion": self._index_target},
         )
 
     async def mark_indexed(self, repo_ids: list[int]) -> None:

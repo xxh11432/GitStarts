@@ -144,6 +144,17 @@ def latin_language_rate(content: str) -> tuple[str, float, float, int]:
     return best, rates[best], rates.get("en", 0.0), distinct.get(best, 0)
 
 
+def predominantly_chinese(content: str) -> bool:
+    """Short descriptions need no README length threshold. Exclude kana and Hangul."""
+    han = len(_CJK.findall(content))
+    return bool(
+        han
+        and han * 2 >= sum(char.isalpha() for char in content)
+        and not _KANA.search(content)
+        and not _HANGUL.search(content)
+    )
+
+
 def needs_translation(content: str) -> bool:
     """README 正文只要包含足量非英文内容（含混排）就返回 True。"""
     if not content or not content.strip():

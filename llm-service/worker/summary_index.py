@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from typing import Any
 
 import structlog
 
@@ -21,7 +20,8 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.services.embedding import EmbeddingService
 from worker.embed import EmbeddingCache
-from worker.index import index_readme
+from worker.index import index_readme, index_visible
+from worker.pipeline import _repo_payload
 
 logger = structlog.get_logger("summary_index")
 
@@ -29,19 +29,6 @@ LOCK_KEY = "index:summary_chunk:lock"
 LOCK_TTL_SECONDS = 2 * 3600
 PAGE_SIZE = 100
 PROGRESS_EVERY = 100
-
-
-def _repo_payload(item: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "repoId": int(item.get("repoId") or item.get("id") or 0),
-        "fullName": item.get("fullName"),
-        "pushedAt": item.get("pushedAt"),
-        "language": item.get("language"),
-        "category": item.get("category"),
-        "license": item.get("license"),
-        "platform": item.get("platform"),
-        "stars": item.get("stars"),
-    }
 
 
 async def run_summary_index_backfill(
@@ -70,13 +57,17 @@ async def run_summary_index_backfill(
                 full_name = str(item.get("fullName") or "")
                 summary = str(item.get("repoSummary") or "").strip()
                 stats["processed"] += 1
-                if not repo_id or not full_name or not summary:
-                    stats["skipped"] += 1
-                    continue
-                if not force and await vector.has_chunks(repo_id, "repo_summary"):
-                    stats["skipped"] += 1
-                    continue
                 try:
+                    if repo_id and not index_visible(settings, item):
+                        await vector.delete_repo(repo_id)
+                        stats["skipped"] += 1
+                        continue
+                    if not repo_id or not full_name or not summary:
+                        stats["skipped"] += 1
+                        continue
+                    if not force and await vector.has_chunks(repo_id, "repo_summary"):
+                        stats["skipped"] += 1
+                        continue
                     await index_readme(
                         settings,
                         vector,

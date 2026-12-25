@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
+import { repoDescription } from '@/lib/labels';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -96,7 +97,7 @@ export default function FavoritesManager({
         <article key={item.id} className="rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-baseline gap-2">
+              <div className="flex flex-wrap items-baseline gap-2">
                 <span className="font-mono text-[10px] text-muted-foreground">
                   {String(index + 1).padStart(2, '0')}
                 </span>
@@ -106,6 +107,11 @@ export default function FavoritesManager({
                 >
                   {item.repo.fullName}
                 </Link>
+                {item.repo.inCatalog === false ? (
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                    历史收录
+                  </span>
+                ) : null}
               </div>
               <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
                 {[item.repo.language, item.repo.category].filter(Boolean).join(' · ') || '未分类'}
@@ -138,7 +144,7 @@ export default function FavoritesManager({
           </div>
 
           <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-            {item.repo.description ?? '暂无简介'}
+            {repoDescription(item.repo) || '暂无简介'}
           </p>
 
           {editingId === item.id ? (

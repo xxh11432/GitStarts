@@ -23,6 +23,9 @@ public class StartupSyncRunner implements ApplicationRunner {
     @Value("${github.sync-enabled:true}")
     private boolean syncEnabled;
 
+    @Value("${app.catalog.sync-mode:v1}")
+    private String syncMode;
+
     public StartupSyncRunner(SyncService syncService, ThreadPoolTaskExecutor syncExecutor) {
         this.syncService = syncService;
         this.syncExecutor = syncExecutor;
@@ -30,6 +33,7 @@ public class StartupSyncRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        if (!syncEnabled || !"v1".equalsIgnoreCase(syncMode)) return;
         long count = syncService.countRepos();
         if (count > 0) {
             syncExecutor.submit(() -> syncService.backfillPlatforms());
@@ -40,9 +44,6 @@ public class StartupSyncRunner implements ApplicationRunner {
                 log.info("仓库总量 {} 低于目标 {}，触发分层发现补齐", count, target);
                 syncExecutor.submit(() -> syncService.discoverySync());
             }
-            return;
-        }
-        if (!syncEnabled) {
             return;
         }
         log.info("仓库表为空，触发分层发现初始化");

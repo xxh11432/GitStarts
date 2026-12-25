@@ -11,10 +11,12 @@ from app.clients.backend import BackendClient, BackendError
 from app.clients.redis import CacheClient
 from app.clients.vector import VectorStore
 from app.core.config import Settings
+from app.services.intent_routing import docker_compose
 from worker.chunk import estimate_tokens
+from worker.description_translate import DescriptionTranslator
 from worker.embed import EmbeddingCache
 from worker.fetch_docs import GithubFetchError, ReadmeFetcher
-from worker.index import index_readme
+from worker.index import index_readme, index_visible, summary_only
 from worker.lang_detect import needs_translation
 from worker.summarize import RepoSummarizer, SummaryError, build_metadata, fallback_summary
 from worker.translate import ReadmeTranslator, TranslationError
@@ -108,6 +110,9 @@ async def run_index_pass(
         if full and saved_cursor:
             logger.info("index_full_resumed", cursor=cursor)
         logger.info("index_pass_started", full=full, cursor=cursor)
+        descriptions = (
+            DescriptionTranslator(settings) if settings.description_translate_enabled else None
+        )
         stopped = False
 
         while not stopped:
@@ -116,6 +121,13 @@ async def run_index_pass(
             if not items:
                 break
 
+            # Process stale descriptions even for unchanged READMEs and summary-only pools.
+            if descriptions is not None:
+                remaining = (
+                    settings.index_max_repos - stats.processed if settings.index_max_repos else None
+                )
+                await descriptions.backfill(items[:remaining], backend)
+
             for item in items:
                 if settings.index_max_repos and stats.processed >= settings.index_max_repos:
                     stopped = True
@@ -123,23 +135,38 @@ async def run_index_pass(
 
                 repo_id = int(item.get("repoId") or 0)
                 full_name = str(item.get("fullName") or "")
-                if not repo_id or not full_name:
+                visible = index_visible(settings, item)
+                if not repo_id or (not full_name and visible):
                     continue
 
                 stats.processed += 1
-                needs_readme = full or not item.get("docsIndexedAt") or _needs_index(item)
-                manifest_key = _manifest_key(settings, item)
-                needs_manifest = settings.index_manifests_enabled and not await cache.get_text(
-                    manifest_key
-                )
-                # 摘要缺失时即使 README 未变也要补：rerank 文档依赖它
-                needs_summary = summarizer is not None and not item.get("repoSummary")
-                if not needs_readme and not needs_manifest and not needs_summary:
-                    stats.skipped += 1
-                    await cache.set_text(cursor_key, str(repo_id))
-                    continue
-
                 try:
+                    # Track changes independent of pushedAt (including removals and re-entry).
+                    mode_key = _collection_key(settings, f"index:mode:{repo_id}")
+                    if not visible:
+                        await vector.delete_repo(repo_id)
+                        await cache.set_text(mode_key, "removed")
+                        stats.skipped += 1
+                        await cache.set_text(cursor_key, str(repo_id))
+                        continue
+                    only_summary = summary_only(settings, item)
+                    pool = item.get("poolType")
+                    mode = f"summary:{pool}" if only_summary else pool
+                    mode_changed = bool(mode and await cache.get_text(mode_key) != mode)
+                    refresh = full or mode_changed or not item.get("docsIndexedAt")
+                    needs_readme = refresh or _needs_index(item)
+                    manifest_key = _manifest_key(settings, item)
+                    needs_manifest = (
+                        not only_summary
+                        and settings.index_manifests_enabled
+                        and (mode_changed or not await cache.get_text(manifest_key))
+                    )
+                    needs_summary = summarizer is not None and not item.get("repoSummary")
+                    if not needs_readme and not needs_manifest and not needs_summary:
+                        stats.skipped += 1
+                        await cache.set_text(cursor_key, str(repo_id))
+                        continue
+
                     outcome = await _index_item(
                         settings,
                         backend=backend,
@@ -150,7 +177,7 @@ async def run_index_pass(
                         item=item,
                         translator=translator,
                         summarizer=summarizer,
-                        full=full or not item.get("docsIndexedAt"),
+                        full=refresh,
                         index_readme_docs=needs_readme,
                         index_manifest=needs_manifest,
                         index_summary=needs_summary or needs_readme,
@@ -161,6 +188,8 @@ async def run_index_pass(
                     else:
                         stats.skipped += 1
                     await backend.mark_indexed([repo_id])
+                    if mode and mode_changed:
+                        await cache.set_text(mode_key, mode)
                 except (BackendError, GithubFetchError, ValueError) as exc:
                     stats.failed += 1
                     logger.warning(
@@ -211,11 +240,38 @@ async def _index_item(
     index_summary: bool = False,
 ) -> str:
     repo_id = int(item["repoId"])
+    if not index_visible(settings, item):
+        await vector.delete_repo(repo_id)
+        return "skipped"
     full_name = str(item["fullName"])
     repo = _repo_payload(item)
     changed = False
     readme_content = ""
     summary_text = ""
+
+    if summary_only(settings, item):
+        summary_text = str(item.get("repoSummary") or "").strip()
+        if not summary_text and summarizer is not None:
+            # Only fetch a README as evidence for a missing dossier. Never translate,
+            # chunk, or embed the full document for a summary-only pool.
+            readme = await fetcher.fetch_readme(full_name, etag=None)
+            summary_text = await _refresh_summary(
+                backend=backend,
+                summarizer=summarizer,
+                item=item,
+                repo_id=repo_id,
+                full_name=full_name,
+                readme_content=readme.content if readme else "",
+            )
+        await _index_summary_chunk(
+            settings,
+            vector,
+            embedding,
+            repo=repo,
+            full_name=full_name,
+            summary=summary_text or fallback_summary(build_metadata(item)),
+        )
+        return "indexed"
 
     if index_readme_docs:
         etag = None if full else item.get("readmeEtag")
@@ -258,9 +314,7 @@ async def _index_item(
                     )
                 except TranslationError as exc:
                     lang = 2
-                    logger.warning(
-                        "readme_translate_failed", repo=full_name, detail=str(exc)[:200]
-                    )
+                    logger.warning("readme_translate_failed", repo=full_name, detail=str(exc)[:200])
             await backend.upsert_repo_document(
                 repo_id=repo_id,
                 kind="readme",
@@ -360,7 +414,7 @@ async def _index_summary_chunk(
     summary: str,
 ) -> None:
     """把 repoSummary 作为独立 chunk_type 写入 Qdrant，参与产品级语义召回。"""
-    await index_readme(
+    count = await index_readme(
         settings,
         vector,
         embedding,
@@ -370,6 +424,8 @@ async def _index_summary_chunk(
         source_url=f"https://github.com/{full_name}",
         chunk_type="repo_summary",
     )
+    if not count:
+        raise ValueError("摘要未生成向量，等待下次索引重试")
     logger.info("summary_indexed", repo=full_name, chars=len(summary))
 
 
@@ -472,7 +528,10 @@ async def _translate_pending_doc(
     repo_id = int(item.get("repoId") or 0)
     full_name = str(item.get("fullName") or "")
     content = str(item.get("content") or "")
-    if not repo_id or not full_name or not content:
+    if repo_id and not index_visible(settings, item):
+        await vector.delete_repo(repo_id)
+        return
+    if summary_only(settings, item) or not repo_id or not full_name or not content:
         return
     source_url = item.get("sourceUrl")
     sha = item.get("sha")
@@ -534,16 +593,7 @@ async def _translate_pending_doc(
 
 
 def _pending_repo(item: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "repoId": item.get("repoId"),
-        "fullName": item.get("fullName"),
-        "pushedAt": item.get("pushedAt"),
-        "language": item.get("language"),
-        "category": item.get("category"),
-        "license": item.get("license"),
-        "platform": item.get("platform"),
-        "stars": item.get("stars"),
-    }
+    return _repo_payload(item)
 
 
 def _manifest_key(settings: Settings, item: dict[str, Any]) -> str:
@@ -556,6 +606,16 @@ def _manifest_key(settings: Settings, item: dict[str, Any]) -> str:
 
 def _repo_payload(item: dict[str, Any]) -> dict[str, Any]:
     return {
+        "poolType": item.get("poolType"),
+        "track": item.get("track"),
+        "tracks": item.get("tracks"),
+        "deployMode": item.get("deployMode"),
+        "catalogVersion": item.get("catalogVersion"),
+        "difficulty": item.get("difficulty"),
+        "skillKind": item.get("skillKind"),
+        "hasDockerCompose": docker_compose(item),
+        "learnScore": item.get("learnScore"),
+        "inCatalog": item.get("inCatalog") is not False,
         "repoId": item.get("repoId"),
         "fullName": item.get("fullName"),
         "pushedAt": item.get("pushedAt"),

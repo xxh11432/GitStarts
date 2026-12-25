@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
+import { repoDescription } from '@/lib/labels';
 import type { Recommendation } from '@/lib/types';
 
 export default function RecommendationList({ items }: { items: Recommendation[] }) {
@@ -31,7 +32,7 @@ export default function RecommendationList({ items }: { items: Recommendation[] 
             </span>
           </div>
           <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-            {item.repo.description ?? '暂无简介'}
+            {repoDescription(item.repo) || '暂无简介'}
           </p>
           <div className="flex flex-wrap gap-1">
             {item.reasons.map((reason) => (

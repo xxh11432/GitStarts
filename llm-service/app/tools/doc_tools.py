@@ -80,6 +80,7 @@ class DocToolExecutor:
                 limit=limit,
                 query_filter=build_filter(
                     repo_id=repo_id,
+                    in_catalog_only=self._settings.catalog_filter_in_catalog,
                     chunk_types=chunk_types or ["readme", "manifest"],
                 ),
             )
@@ -111,7 +112,11 @@ class DocToolExecutor:
                 hits = await self._vector.search(
                     vector,
                     limit=max(1, limit),
-                    query_filter=build_filter(repo_id=repo_id, chunk_types=["readme", "manifest"]),
+                    query_filter=build_filter(
+                        repo_id=repo_id,
+                        chunk_types=["readme", "manifest"],
+                        in_catalog_only=self._settings.catalog_filter_in_catalog,
+                    ),
                 )
             except Exception as exc:
                 logger.warning(

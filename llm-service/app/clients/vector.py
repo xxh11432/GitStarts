@@ -22,6 +22,13 @@ PAYLOAD_INDEXES: dict[str, models.PayloadSchemaType] = {
     "full_name": models.PayloadSchemaType.KEYWORD,
     "chunk_type": models.PayloadSchemaType.KEYWORD,
     "stars": models.PayloadSchemaType.INTEGER,
+    "pool_type": models.PayloadSchemaType.KEYWORD,
+    "track": models.PayloadSchemaType.KEYWORD,
+    "difficulty": models.PayloadSchemaType.KEYWORD,
+    "skill_kind": models.PayloadSchemaType.KEYWORD,
+    "has_docker_compose": models.PayloadSchemaType.BOOL,
+    "learn_score": models.PayloadSchemaType.INTEGER,
+    "in_catalog": models.PayloadSchemaType.BOOL,
 }
 
 
@@ -72,6 +79,13 @@ def build_filter(
     min_stars: int | None = None,
     repo_id: int | None = None,
     chunk_types: list[str] | None = None,
+    pool_types: list[str] | None = None,
+    tracks: list[str] | None = None,
+    difficulties: list[str] | None = None,
+    skill_kinds: list[str] | None = None,
+    has_docker_compose: bool | None = None,
+    min_learn_score: int | None = None,
+    in_catalog_only: bool = False,
 ) -> models.Filter | None:
     must: list[models.Condition] = []
     if languages:
@@ -92,6 +106,26 @@ def build_filter(
         must.append(models.FieldCondition(key="repo_id", match=models.MatchValue(value=repo_id)))
     if chunk_types:
         must.append(_match_any("chunk_type", chunk_types))
+    for key, values in (
+        ("pool_type", pool_types),
+        ("track", tracks),
+        ("difficulty", difficulties),
+        ("skill_kind", skill_kinds),
+    ):
+        if values:
+            must.append(_match_any(key, values))
+    if has_docker_compose is not None:
+        must.append(
+            models.FieldCondition(
+                key="has_docker_compose", match=models.MatchValue(value=has_docker_compose)
+            )
+        )
+    if min_learn_score is not None:
+        must.append(
+            models.FieldCondition(key="learn_score", range=models.Range(gte=min_learn_score))
+        )
+    if in_catalog_only:
+        must.append(models.FieldCondition(key="in_catalog", match=models.MatchValue(value=True)))
     return models.Filter(must=must) if must else None
 
 
@@ -213,7 +247,9 @@ class VectorStore:
             search_params=self._search_params(),
             with_payload=True,
         )
-        return [_to_hit(point) for point in response.points]
+        return [
+            _to_hit(p) for p in response.points if (p.payload or {}).get("in_catalog") is not False
+        ]
 
     async def search_groups(
         self,
@@ -245,11 +281,14 @@ class VectorStore:
                 "content",
                 "source_url",
                 "chunk_type",
+                "in_catalog",
             ],
         )
         groups: list[VectorGroup] = []
         for group in response.groups:
-            hits = [_to_hit(point) for point in group.hits]
+            hits = [
+                _to_hit(p) for p in group.hits if (p.payload or {}).get("in_catalog") is not False
+            ]
             hits = [hit for hit in hits if hit.full_name and hit.repo_id]
             if not hits:
                 continue

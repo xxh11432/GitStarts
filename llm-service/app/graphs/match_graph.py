@@ -32,6 +32,7 @@ from app.schemas.match import (
     SubQuestionList,
 )
 from app.services.embedding import EmbeddingService
+from app.services.intent_routing import CatalogIntent, detect_intent
 from app.services.query_terms import (
     has_english,
     normalize_keywords,
@@ -952,12 +953,18 @@ class MatchRunner:
             yield MatchEvent(
                 "parsed", {"requirement": requirement.model_dump(), "ideaId": self.idea_id}
             )
-            for item in cached.get("candidates", []):
+            intent = detect_intent(request.raw_text or requirement.goal)
+            visible = [
+                item
+                for item in cached.get("candidates", [])
+                if intent.accepts(item.get("repo") or {})
+            ]
+            for item in visible:
                 yield MatchEvent("candidate", item)
             yield MatchEvent(
                 "done",
                 {
-                    "total": len(cached.get("candidates", [])),
+                    "total": len(visible),
                     "tookMs": int((time.perf_counter() - started) * 1000),
                     "ideaId": self.idea_id,
                     "cached": True,
@@ -1066,6 +1073,7 @@ class MatchRunner:
         *,
         raw_text: str,
         user_id: int,
+        catalog: CatalogIntent | None = None,
         language: str | None = None,
         license: str | None = None,
         min_stars: int | None = None,
@@ -1086,12 +1094,18 @@ class MatchRunner:
 
         effective_limit = max(1, min(limit, 10))
         synthetic_req = MatchRequest(raw_text=text, limit=effective_limit)
-        if not must and self._cache is not None:
+        intent = catalog or detect_intent(text)
+        # The existing cache key contains the query but no explicit tool filters.
+        cacheable = not must and intent == detect_intent(text)
+        if cacheable and self._cache is not None:
             cache_key = self._cache_key(synthetic_req, user_id, effective_limit)
             cached = await self._cache.get_json(cache_key)
             if cached and isinstance(cached.get("candidates"), list):
                 req_obj = Requirement.model_validate(cached.get("requirement") or {})
-                return cached["candidates"][:effective_limit], req_obj
+                visible = [
+                    item for item in cached["candidates"] if intent.accepts(item.get("repo") or {})
+                ]
+                return visible[:effective_limit], req_obj
 
         if self._llm is not None and text:
             requirement = await parse_requirement(self._llm, text, usage=self._usage)
@@ -1106,7 +1120,7 @@ class MatchRunner:
         requirement = await self._ensure_sub_questions(requirement)
 
         filters = collect_hard_filters(requirement)
-        recall = await self._recall(requirement, text, filters)
+        recall = await self._recall(requirement, text, filters, intent)
         candidates = recall.candidates
         if recall.vector_failed and not candidates:
             raise MatchError("向量检索不可用，且关键词检索无结果", code="backend_unavailable")
@@ -1135,7 +1149,7 @@ class MatchRunner:
         scored.sort(key=lambda item: (item[0], item[1].breakdown.semantic), reverse=True)
         final = [candidate for _, candidate in scored[:effective_limit]]
         payloads = [candidate.model_dump(by_alias=True) for candidate in final]
-        if not must and self._cache and payloads:
+        if cacheable and self._cache and payloads:
             await self._cache.set_json(
                 self._cache_key(synthetic_req, user_id, effective_limit),
                 {
@@ -1272,9 +1286,37 @@ class MatchRunner:
             logger.warning("requirement_update_failed", error=str(exc))
 
     async def _recall(
-        self, requirement: Requirement, raw_text: str | None, filters: HardFilters
+        self,
+        requirement: Requirement,
+        raw_text: str | None,
+        filters: HardFilters,
+        catalog: CatalogIntent | None = None,
     ) -> RecallOutcome:
         """仓库级多路召回：每个子问题各召回 60，加权 RRF 后取前 60。"""
+        intent = catalog or detect_intent(raw_text or requirement.goal)
+        if intent.rank_type:
+            try:
+                rows = await self._backend.get_rank(
+                    rank_type=intent.rank_type,
+                    language=filters.languages[0] if len(filters.languages) == 1 else None,
+                    limit=30 if intent.rank_type == "trending_monthly" else 20,
+                )
+            except BackendError as exc:
+                raise MatchError("榜单获取失败", code="backend_unavailable") from exc
+            # Preserve the backend board order without inventing semantic scores.
+            ranked = {
+                repo["fullName"]: (repo, 0.0, [])
+                for repo in rows
+                if repo.get("fullName") and intent.accepts(repo)
+            }
+            return RecallOutcome(
+                candidates=ranked,
+                vector_groups=0,
+                vector_repos=0,
+                keyword_repos=0,
+                query_count=0,
+                pool_names=list(ranked),
+            )
         queries = build_semantic_queries(requirement)
         query_vectors: list[tuple[str, list[float]]] = []
         for query in queries:
@@ -1287,9 +1329,14 @@ class MatchRunner:
         hits_by_name: dict[str, list[VectorHit]] = defaultdict(list)
         channels: list[list[str]] = []
         group_count = 0
+        catalog_only = self._settings.catalog_filter_in_catalog
+        # repo_chunks has no V2 keys before cutover. Filter its hydrated records instead.
+        v2_payload = catalog_only or self._settings.qdrant_collection != "repo_chunks"
         query_filter = build_filter(
             languages=filters.languages or None,
             platforms=filters.platforms or None,
+            in_catalog_only=catalog_only,
+            **(intent.vector_params() if v2_payload else {}),
         )
 
         if query_vectors:
@@ -1304,7 +1351,7 @@ class MatchRunner:
                 vector_failed = True
                 hits_by_name = defaultdict(list)
 
-        keyword_ranking, _ = await self._keyword_channel(requirement, raw_text, filters)
+        keyword_ranking, _ = await self._keyword_channel(requirement, raw_text, filters, intent)
         query_rankings = channels[: len(query_vectors)]
         if query_rankings:
             query_weight = QUERY_GROUP_WEIGHT / len(query_rankings)
@@ -1327,7 +1374,7 @@ class MatchRunner:
             except BackendError as exc:
                 raise MatchError("候选仓库补全失败", code="backend_unavailable") from exc
             repos_by_name = {
-                str(repo.get("fullName") or ""): repo for repo in repos
+                str(repo.get("fullName") or ""): repo for repo in repos if intent.accepts(repo)
             }
             for name in fused:
                 repo = repos_by_name.get(name)
@@ -1455,7 +1502,11 @@ class MatchRunner:
         return channels, hits_by_name, group_count
 
     async def _keyword_channel(
-        self, requirement: Requirement, raw_text: str | None, filters: HardFilters
+        self,
+        requirement: Requirement,
+        raw_text: str | None,
+        filters: HardFilters,
+        intent: CatalogIntent,
     ) -> tuple[list[str], list[dict[str, Any]]]:
         """BM25 关键词通道：规范词逐条检索，按最佳名次合并成一路。"""
         best_rank: dict[str, int] = {}
@@ -1464,6 +1515,7 @@ class MatchRunner:
             try:
                 found = await self._backend.search_repos(
                     q=term,
+                    **intent.backend_params(self._settings.catalog_filter_in_catalog),
                     limit=self._settings.match_keyword_limit,
                     language=filters.languages[0] if len(filters.languages) == 1 else None,
                     platform=filters.platforms[0] if len(filters.platforms) == 1 else None,
@@ -1472,6 +1524,8 @@ class MatchRunner:
                 logger.warning("keyword_search_failed", error=str(exc))
                 continue
             for index, repo in enumerate(found, start=1):
+                if not intent.accepts(repo):
+                    continue
                 name = str(repo.get("fullName") or "")
                 if not name:
                     continue

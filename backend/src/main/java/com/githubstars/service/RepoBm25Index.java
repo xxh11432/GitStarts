@@ -2,6 +2,9 @@ package com.githubstars.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.githubstars.entity.Repository;
+import com.githubstars.config.CatalogProperties;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import com.githubstars.mapper.RepositoryMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,9 +44,15 @@ public class RepoBm25Index {
     );
 
     private final RepositoryMapper repositoryMapper;
+    private final CatalogProperties catalog;
+    private final RepoAssembler assembler;
+    private final AtomicBoolean rebuilding = new AtomicBoolean();
+    private final AtomicLong generation = new AtomicLong();
     private volatile Snapshot snapshot;
 
-    public RepoBm25Index(RepositoryMapper repositoryMapper) {
+    public RepoBm25Index(RepositoryMapper repositoryMapper, CatalogProperties catalog, RepoAssembler assembler) {
+        this.catalog = catalog;
+        this.assembler = assembler;
         this.repositoryMapper = repositoryMapper;
     }
 
@@ -51,7 +60,7 @@ public class RepoBm25Index {
      * 返回按 BM25 分数倒序的仓库 id；无命中返回空列表。
      */
     public List<Long> search(String q, String language, String category, String license,
-                             String platform, Integer minStars, int limit) {
+                             String platform, CatalogFilter filter, Boolean visible, int limit) {
         if (q == null || q.isBlank()) {
             return List.of();
         }
@@ -70,11 +79,12 @@ public class RepoBm25Index {
         int effectiveLimit = Math.min(Math.max(limit, 1), 60);
         Comparator<ScoredRepo> order = Comparator
                 .comparingDouble(ScoredRepo::score)
-                .thenComparingInt(scored -> scored.doc().stars());
+                .thenComparingInt(scored -> scored.doc().stars())
+                .thenComparingLong(scored -> scored.doc().id());
         PriorityQueue<ScoredRepo> heap = new PriorityQueue<>(order);
 
         for (Doc doc : snap.docs()) {
-            if (!matches(doc, language, category, license, platform, minStars)) {
+            if (!matches(doc, language, category, license, platform, filter.minStars()) || !matchesCatalog(doc, filter, visible)) {
                 continue;
             }
             double score = 0.0;
@@ -103,35 +113,40 @@ public class RepoBm25Index {
         return ranked.stream().map(scored -> scored.doc().id()).toList();
     }
 
+    public void invalidate() {
+        generation.incrementAndGet();
+        snapshot();
+    }
+
     private Snapshot snapshot() {
         Snapshot current = snapshot;
-        long now = System.currentTimeMillis();
-        if (current != null && now - current.builtAt() < TTL_MILLIS) {
-            return current;
-        }
-        synchronized (this) {
-            current = snapshot;
-            if (current != null && now - current.builtAt() < TTL_MILLIS) {
-                return current;
-            }
-            try {
-                Snapshot rebuilt = build();
-                snapshot = rebuilt;
-                return rebuilt;
-            } catch (Exception exc) {
-                log.warn("构建 BM25 索引失败：{}", exc.getMessage());
-                return current == null ? Snapshot.empty() : current;
-            }
+        if (current != null && current.generation() == generation.get()
+                && System.currentTimeMillis() - current.builtAt() < TTL_MILLIS) return current;
+        if (!rebuilding.compareAndSet(false, true)) return current == null ? Snapshot.empty() : current;
+        try {
+            Snapshot next = build(generation.get());
+            snapshot = next;
+            return next;
+        } catch (Exception exc) {
+            log.warn("构建 BM25 索引失败：{}", exc.getMessage());
+            return current == null ? Snapshot.empty() : current;
+        } finally {
+            rebuilding.set(false);
         }
     }
 
-    private Snapshot build() {
+    private Snapshot build(long version) {
         List<Repository> repos = repositoryMapper.selectList(
                 new LambdaQueryWrapper<Repository>()
                         .select(Repository::getId, Repository::getFullName, Repository::getName,
-                                Repository::getDescription, Repository::getTopics, Repository::getLanguage,
+                                Repository::getDescription, Repository::getDescriptionZh,
+                                Repository::getTopics, Repository::getLanguage,
                                 Repository::getPlatform, Repository::getCategory, Repository::getLicense,
-                                Repository::getStars, Repository::getArchived, Repository::getDisabled)
+                                Repository::getStars, Repository::getPoolType, Repository::getTrack,
+                                Repository::getTracks, Repository::getDifficulty, Repository::getDeployMode,
+                                Repository::getSkillKind, Repository::getHasDockerCompose,
+                                Repository::getLearnScore, Repository::getInCatalog)
+                        .eq(catalog.filterInCatalog(), Repository::getInCatalog, true)
                         .eq(Repository::getArchived, 0)
                         .eq(Repository::getDisabled, 0));
 
@@ -144,6 +159,9 @@ public class RepoBm25Index {
             length += addTokens(tf, repo.getName(), NAME_WEIGHT);
             length += addTokens(tf, repo.getTopics(), TOPIC_WEIGHT);
             length += addTokens(tf, repo.getDescription(), 1);
+            if (repo.getDescriptionZh() != null && !repo.getDescriptionZh().equals(repo.getDescription())) {
+                length += addTokens(tf, repo.getDescriptionZh(), 1);
+            }
             if (length == 0) {
                 continue;
             }
@@ -156,6 +174,9 @@ public class RepoBm25Index {
                     repo.getCategory(),
                     repo.getLicense(),
                     repo.getStars() == null ? 0 : repo.getStars(),
+                    repo.getPoolType(), repo.getTrack(), assembler.parseTopics(repo.getTracks()),
+                    repo.getDifficulty(), repo.getDeployMode(), repo.getSkillKind(), repo.getHasDockerCompose(),
+                    repo.getLearnScore() == null ? 0 : repo.getLearnScore(), !Boolean.FALSE.equals(repo.getInCatalog()),
                     tf,
                     length
             ));
@@ -166,7 +187,7 @@ public class RepoBm25Index {
         }
         double average = docs.isEmpty() ? 1.0 : Math.max(1.0, (double) totalLength / docs.size());
         log.info("BM25 索引就绪：{} 个仓库，{} 个词项，平均长度 {}", docs.size(), df.size(), average);
-        return new Snapshot(List.copyOf(docs), Map.copyOf(df), average, System.currentTimeMillis());
+        return new Snapshot(List.copyOf(docs), Map.copyOf(df), average, System.currentTimeMillis(), version);
     }
 
     private static int addTokens(Map<String, Integer> tf, String text, int weight) {
@@ -196,6 +217,21 @@ public class RepoBm25Index {
             return false;
         }
         return minStars == null || minStars <= 0 || doc.stars() >= minStars;
+    }
+
+    private static boolean matchesCatalog(Doc doc, CatalogFilter filter, Boolean visible) {
+        return (visible == null || visible == doc.inCatalog())
+                && ("all".equals(filter.pool()) || accepts(filter.pool(), doc.poolType()))
+                && (accepts(filter.track(), doc.track()) || doc.tracks().contains(filter.track()))
+                && accepts(filter.difficulty(), doc.difficulty()) && accepts(filter.deployMode(), doc.deployMode())
+                && accepts(filter.skillKind(), doc.skillKind())
+                && (filter.hasDockerCompose() == null || filter.hasDockerCompose().equals(doc.hasDockerCompose()))
+                && (filter.minLearnScore() == null || doc.learnScore() >= filter.minLearnScore())
+                && (filter.maxStars() == null || doc.stars() <= filter.maxStars());
+    }
+
+    private static boolean accepts(String filter, String value) {
+        return filter == null || filter.isBlank() || filter.equalsIgnoreCase(value);
     }
 
     private static double exactBoost(Doc doc, String raw) {
@@ -275,15 +311,17 @@ public class RepoBm25Index {
     }
 
     private record Doc(long id, String fullName, String name, String language, String platform,
-                       String category, String license, int stars, Map<String, Integer> tf, int length) {
+                       String category, String license, int stars, String poolType, String track,
+                       List<String> tracks, String difficulty, String deployMode, String skillKind,
+                       Boolean hasDockerCompose, int learnScore, boolean inCatalog, Map<String, Integer> tf, int length) {
     }
 
     private record ScoredRepo(Doc doc, double score) {
     }
 
-    private record Snapshot(List<Doc> docs, Map<String, Integer> df, double avgLength, long builtAt) {
+    private record Snapshot(List<Doc> docs, Map<String, Integer> df, double avgLength, long builtAt, long generation) {
         static Snapshot empty() {
-            return new Snapshot(List.of(), Map.of(), 1.0, System.currentTimeMillis());
+            return new Snapshot(List.of(), Map.of(), 1.0, System.currentTimeMillis(), -1);
         }
     }
 }

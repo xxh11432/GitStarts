@@ -8,6 +8,7 @@ import RepoCard from '@/components/repo-card';
 import RepoRow from '@/components/repo-row';
 import { Button } from '@/components/ui/button';
 import { fetchFavoriteStatuses, fetchMe, fetchMeta, fetchRepos } from '@/lib/api';
+import { activeFilterCount, hasCatalog, readRepoFilters, reposHref } from '@/lib/repo-query';
 import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -19,34 +20,21 @@ interface PageProps {
 const PAGE_SIZE = 20;
 
 export default async function ReposPage({ searchParams }: PageProps) {
-  const sp = await searchParams;
-  const value = (key: string) => (typeof sp[key] === 'string' ? (sp[key] as string) : undefined);
-
-  const q = value('q');
-  const category = value('category');
-  const language = value('language');
-  const topic = value('topic');
-  const platform = value('platform');
-  const license = value('license');
-  const sort = value('sort');
-  const order = value('order');
+  const [sp, meta, me] = await Promise.all([searchParams, fetchMeta(), fetchMe()]);
+  const params = readRepoFilters(sp, hasCatalog(meta));
 
   const rawPage = typeof sp.page === 'string' ? parseInt(sp.page, 10) : 1;
   const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
 
-  const view = value('view') === 'list' ? 'list' : 'grid';
-  const filters = { q, category, language, topic, platform, license, sort, order, view };
-  const [result, meta, me] = await Promise.all([
-    fetchRepos({ q, category, language, topic, platform, license, sort, order, page, size: PAGE_SIZE }),
-    fetchMeta(),
-    fetchMe(),
-  ]);
+  const view = sp.view === 'list' ? 'list' : 'grid';
+  const filters = { ...params, view };
+  const result = await fetchRepos({ ...params, page, size: PAGE_SIZE });
   const favorites = me && result.items.length > 0
     ? await fetchFavoriteStatuses(result.items.map((repo) => repo.fullName))
     : null;
 
   const totalPages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
-  const hasFilters = Boolean(q || category || language || topic || platform || license);
+  const hasFilters = activeFilterCount(filters) > 0;
   const outOfRange = result.total > 0 && page > totalPages;
   const prevPage = page > totalPages ? totalPages : Math.max(1, page - 1);
 
@@ -56,7 +44,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
         index="02"
         eyebrow="Repository index"
         title="仓库档案库"
-        description="按平台、分类、语言与许可组合筛选；每条记录都能回到仓库原文核对。"
+        description={hasCatalog(meta) ? '按学习方向、难度和部署方式筛选，也可以浏览热门 Skill 与 MCP。' : '按平台、分类、语言与许可组合筛选。'}
         meta={
           <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
             {result.total.toLocaleString('zh-CN')} records
@@ -71,7 +59,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
       />
 
       <div className="grid gap-6 md:grid-cols-[248px_minmax(0,1fr)] lg:gap-8">
-        <FilterBar meta={meta} current={filters} />
+        <FilterBar key={filters.q} meta={meta} current={filters} />
 
         <div className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
@@ -94,7 +82,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
                 ].map((option) => (
                   <Link
                     key={option.key}
-                    href={pageHref({ ...filters, view: option.key }, page)}
+                    href={reposHref({ ...filters, view: option.key }, page)}
                     aria-current={view === option.key ? 'page' : undefined}
                     className={cn(
                       'px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors',
@@ -123,7 +111,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
               action={
                 hasFilters || outOfRange ? (
                   <Button asChild variant="outline" size="sm" className="rounded-lg">
-                    <Link href={outOfRange ? pageHref(filters, totalPages) : '/repos'}>
+                    <Link href={outOfRange ? reposHref(filters, totalPages) : '/repos'}>
                       {outOfRange ? '回到最后一页' : '清除筛选条件'}
                     </Link>
                   </Button>
@@ -136,6 +124,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
                 <RepoCard
                   key={repo.id}
                   repo={repo}
+                  monthly={filters.sort === 'starDelta30d'}
                   authenticated={Boolean(me)}
                   favorite={favorites?.[repo.fullName] ?? { favorited: false }}
                 />
@@ -144,7 +133,7 @@ export default async function ReposPage({ searchParams }: PageProps) {
           ) : (
             <div className="rounded-xl border border-border bg-background px-4">
               {result.items.map((repo) => (
-                <RepoRow key={repo.id} repo={repo} />
+                <RepoRow key={repo.id} repo={repo} monthly={filters.sort === 'starDelta30d'} />
               ))}
             </div>
           )}
@@ -154,14 +143,14 @@ export default async function ReposPage({ searchParams }: PageProps) {
               className="flex items-center justify-between gap-3 border-t border-border pt-4 text-sm"
               aria-label="分页"
             >
-              <PageLink href={pageHref(filters, prevPage)} disabled={page <= 1}>
+              <PageLink href={reposHref(filters, prevPage)} disabled={page <= 1}>
                 <ArrowLeft className="size-3.5" data-icon="inline-start" />
                 上一页
               </PageLink>
               <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                 Page {Math.min(page, totalPages)} / {totalPages}
               </span>
-              <PageLink href={pageHref(filters, page + 1)} disabled={page >= totalPages}>
+              <PageLink href={reposHref(filters, page + 1)} disabled={page >= totalPages}>
                 下一页
                 <ArrowRight className="size-3.5" data-icon="inline-end" />
               </PageLink>
@@ -171,32 +160,6 @@ export default async function ReposPage({ searchParams }: PageProps) {
       </div>
     </div>
   );
-}
-
-type Filters = {
-  q?: string;
-  category?: string;
-  language?: string;
-  topic?: string;
-  platform?: string;
-  license?: string;
-  sort?: string;
-  order?: string;
-  view?: string;
-};
-
-function pageHref(filters: Filters, page: number): string {
-  if (page < 1) {
-    return '/repos';
-  }
-  const qs = new URLSearchParams();
-  Object.entries(filters).forEach(([key, value]) => {
-    if (value) {
-      qs.set(key, value);
-    }
-  });
-  qs.set('page', String(page));
-  return `/repos?${qs.toString()}`;
 }
 
 function PageLink({

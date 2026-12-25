@@ -1,0 +1,20 @@
+{"id":"student-1","query":"想学习 Python 的最小 Agent 循环，能逐行调试的项目","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-2","query":"找一个可以本地部署的 RAG 论文问答项目","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-3","query":"LangGraph 多智能体协作毕设，最好有测试","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-4","query":"I want to learn tool calling with a small Python project","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-5","query":"智能体记忆模块源码，能用 SQLite 跑吗","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-6","query":"复现检索增强的召回与重排流程","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-7","query":"Ollama 本地运行练手的聊天机器人","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-8","query":"Beginner RAG starter with document citations","pool_type":"learnable","track":"agent","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-9","query":"Spring Boot 权限系统源码，想练习 JWT 和 RBAC","pool_type":"learnable","track":"backend","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-10","query":"Go 高并发秒杀练手项目，希望用 Redis","pool_type":"learnable","track":"backend","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-11","query":"IM 即时通讯入门，有消息队列的后端项目","pool_type":"learnable","track":"backend","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-12","query":"Next.js 博客 starter，带数据库和登录","pool_type":"learnable","track":"fullstack","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-13","query":"适合写进简历的前后端分离商城","pool_type":"learnable","track":"fullstack","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-14","query":"Full-stack boilerplate for a campus event calendar","pool_type":"learnable","track":"fullstack","forbidden_repo_patterns":["awesome-"]}
+{"id":"student-15","query":"Claude Code 做代码审查用的技能包","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
+{"id":"student-16","query":"想学习怎么写 SKILL.md，找个单技能示例","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
+{"id":"student-17","query":"Codex 辅助修复测试的工具","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
+{"id":"student-18","query":"能在本地部署的 MCP Server，连接 SQLite","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
+{"id":"student-19","query":"Reusable coding harness with hooks and subagents","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
+{"id":"student-20","query":"Recommend an agent skill for literature searches","pool_type":"skill","track":null,"forbidden_repo_patterns":["awesome-","cursor-rules","dify-workflow"]}
