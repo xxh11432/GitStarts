@@ -58,7 +58,19 @@ def bundle():
         files = fixture()["files"]
         if key == "skill":
             files.append("SKILL.md")
-        r = rules.classify(fixture(sources=[key], files=files, topics=[key]), DAY)[0]
+        descriptions = {
+            "agent": "Build a small RAG app in Python",
+            "backend": "Run a standalone API server",
+            "fullstack": "Full-stack inventory web app with authentication",
+            "skill": "Install a Claude Code skill",
+            "trending": "New desktop audio editor",
+        }
+        r = rules.classify(
+            fixture(
+                sources=[key], files=files, topics=[key], description=descriptions[key]
+            ),
+            DAY,
+        )[0]
         for i in range(count):
             rows.append(
                 dict(
@@ -173,6 +185,121 @@ class Rules(unittest.TestCase):
             ):
                 self.assertIsNone(rules.skill_kind(r), term)
                 self.assertIsNone(rules.classify(r, DAY)[0], term)
+
+    def test_skill_promotions(self):
+        for term in (
+            "赞助商提供 API 中转服务",
+            "模型网关充值优惠",
+            "sponsored AI API gateway",
+            "Providing API relay for major models",
+            "推广码",
+            "优惠码",
+            "公益站",
+            "自营代充",
+            "成品号",
+            "卖号",
+            "防封实战",
+            "Claude account safety and risk",
+        ):
+            for field in ("description", "readme"):
+                with self.subTest(term=term, field=field):
+                    raw = fixture(
+                        sources=["skill"],
+                        files=["SKILL.md"],
+                        **{field: term + " " * 3 + "demo " * 100},
+                    )
+                    self.assertIsNone(rules.skill_kind(raw))
+                    self.assertIsNone(rules.classify(raw, DAY)[0])
+
+    def test_gateway_documentation(self):
+        for text in (
+            "Self-host the API gateway on localhost",
+            "配置自托管模型网关",
+            "MCP server with local API relay",
+        ):
+            raw = fixture(sources=["skill"], description=text, topics=["mcp-server"])
+            self.assertEqual("mcp_server", rules.classify(raw, DAY)[0]["skill_kind"])
+
+    def test_esoteric_skills(self):
+        for term in (
+            "nihaixia",
+            "nihaisha-nishi-tcm",
+            "中医",
+            "紫微斗数",
+            "风水",
+            "八字",
+            "算命",
+            "divination",
+            "feng shui",
+        ):
+            raw = fixture(description=term, sources=["skill"], files=["SKILL.md"])
+            self.assertEqual((None, "esoteric"), rules.classify(raw, DAY))
+
+    def test_ambiguous_trending_provenance(self):
+        for text in (
+            "adapted from a trending project",
+            "Mirror. Create issues/pr at upstream",
+        ):
+            self.assertEqual(
+                (None, "unverified_mirror"),
+                rules.classify(fixture(sources=["trending"], description=text), DAY),
+            )
+        raw = fixture(
+            sources=["trending"],
+            description="Mobile application for managing projects",
+            files=["requirements.txt"],
+            readme="docs/assets/banner.svg - Essential Tutorial Docs" + " demo" * 100,
+        )
+        self.assertEqual((None, "unverified_mirror"), rules.classify(raw, DAY))
+        raw["readme"] = "Essential Tutorial Docs" + " demo" * 100
+        self.assertEqual("trending", rules.classify(raw, DAY)[0]["pool_type"])
+
+    def test_primary_deliverable(self):
+        cases = {
+            "agent": [
+                "Web crawler for LLM agents",
+                "Scripted chatbot component",
+                "Reinforcement learning framework",
+                "RL training toolkit",
+                "Agent coding guidelines",
+                "Commercial data API client for agents",
+                "Coding agent API traffic viewer",
+                "Agent remote access plugin",
+            ],
+            "backend": [
+                "Rust client bindings for NATS",
+                "Kubernetes database operator",
+                "Serverless plugin for custom domains",
+                "后台管理系统的前端模块",
+                "Express middleware",
+                "Redis client",
+            ],
+            "fullstack": [
+                "Full-stack testing PHP framework",
+                "Mock for PrismaClient",
+                "Next.js portfolio",
+                "Frontend-only project",
+                "Full-stack guide",
+                "Object generator for testing",
+                "React 前端项目",
+                "Static landing page",
+            ],
+        }
+        for track, descriptions in cases.items():
+            for desc in descriptions:
+                with self.subTest(track=track, desc=desc):
+                    raw = fixture(sources=[track], topics=[track], description=desc)
+                    self.assertIsNone(rules.classify(raw, DAY)[0])
+
+    def test_cross_query_evidence(self):
+        raw = fixture(sources=["skill"], description="An AI agent with tool calling")
+        self.assertEqual("agent", group(rules.classify(raw, DAY)[0]))
+        raw = fixture(sources=["fullstack"], description="Standalone backend API server", topics=[], files=["server", "go.mod"])
+        self.assertEqual("backend", group(rules.classify(raw, DAY)[0]))
+        raw = fixture(sources=["fullstack"], description="Inventory", topics=[], files=["backend", "frontend", "package.json"])
+        self.assertEqual("fullstack", group(rules.classify(raw, DAY)[0]))
+        raw["files"] = ["package.json", "next.config.js"]
+        self.assertIsNone(rules.classify(raw, DAY)[0])
 
     def test_skill_types(self):
         for expected, files, topics in [

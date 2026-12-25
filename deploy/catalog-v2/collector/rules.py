@@ -204,6 +204,35 @@ def blocked(r):
         re.I,
     ):
         return "off_topic"
+    title = " ".join([r["full_name"], *r["topics"], r["description"]])
+    # A repeated banner + tutorial + Python stub appeared on unrelated
+    # projects claiming different native runtimes. Quarantine for review.
+    intro = r.get("readme", "")[:600]
+    if re.search(EXCLUDE["mirror"], title, re.I) or (
+        "trending" in r.get("sources", [])
+        and "requirements.txt" in r["files"]
+        and "docs/assets/banner.svg" in intro
+        and re.search(EXCLUDE["mirror_template"], intro, re.I)
+    ):
+        return "unverified_mirror"
+    if re.search(EXCLUDE["esoteric"], title, re.I) or (
+        "skill" in r.get("sources", [])
+        and re.search(EXCLUDE["esoteric"], r.get("readme", ""), re.I)
+    ):
+        return "esoteric"
+    text = title + "\n" + r.get("readme", "")
+    if re.search(EXCLUDE["account"], text, re.I):
+        return "account_promotion"
+    # A local API gateway or an MCP setup example alone is not an ad.
+    if re.search(EXCLUDE["coupon"], text, re.I) and (
+        "skill" in r.get("sources", [])
+        or re.search(r"赞助|充值|购买|sponsor|\d+% off", text, re.I)
+    ):
+        return "sponsor_promotion"
+    for hit in re.finditer(EXCLUDE["promotion"], text, re.I):
+        context = text[max(0, hit.start() - 180) : hit.end() + 180]
+        if re.search(EXCLUDE["commercial"], context, re.I):
+            return "sponsor_promotion"
     fields = " ".join(
         [
             r["full_name"],
@@ -224,6 +253,10 @@ def blocked(r):
 def skill_kind(r):
     if blocked(r):
         return None
+    return _skill_kind(r)
+
+
+def _skill_kind(r):
     f = {s.lower() for s in r["files"]}
     t = set(topics(r["topics"]))
     desc = r["description"]
@@ -258,6 +291,94 @@ def skill_kind(r):
     return None
 
 
+def agent_project(r):
+    desc = r["description"]
+    title = r["full_name"].split("/")[-1] + " " + desc
+    if re.search(
+        r"\b(?:discord bot|vector embeddings?|telegram bot|speech synthesis|"
+        r"text[- ]to[- ]speech|voice cloning|routing suite|compression for|"
+        r"AI provider|inference solution|authentication gateway|diff viewer|"
+        r"visualization for|GPU resource manager|CLI for|UI components?)\b|"
+        r"vector database|graph database|inference (?:server|proxy|engine)|"
+        r"AI gateway|api gateway|ollama (?:python|javascript) library|"
+        r"API traffic|trace viewer|remote access plugin|远程访问插件|"
+        r"token usage|component library|rules for an AI|API wrapper|account registration|"
+        r"(^| )training your own|telegram bot api|test[- ]only|"
+        r"web (?:crawler|scraper)|scraping framework|爬虫框架|guidelines|coding standards|"
+        r"\b(?:crawling|crawler|scraper|pretrain|proxy for|training toolkit)\b|"
+        r"data[- ](?:access|provider) (?:API|SDK)|(?:data|commercial) API client|"
+        r"scripted|rule[- ]based chatbot|chatbot (?:widget|component)|simple[- ]chatbot|"
+        r"pre[- ]?training|training (?:engine|framework)|reinforcement learning|"
+        r"\bRL (?:training|framework)|data API (?:client|SDK)|API client for|model training|fine[- ]?tun(ing|e)|"
+        r"train(ing)? (your |a )?(llm|model)|proxy patch|deep.learning course|design language",
+        title,
+        re.I,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"agents?\b|agentic|(?:\b|graph)rag\b|langchain|langgraph|chatgpt|chatbot|ollama|"
+            r"tool[- ]?calling|function[- ]?calling|harness|AI assistant|AI workflow|"
+            r"deep research|智能体|知识库|工具调用|助手|检索增强|工作流",
+            title,
+            re.I,
+        )
+        or words(
+            "rag|agentic|ai-agents?|langchain|langgraph|agent-framework|agentic-rag|graphrag|"
+            "chatbot|ai-assistant|retrieval-augmented-generation|tool-calling",
+            " ".join(topics(r["topics"])),
+        )
+    )
+
+
+def backend_project(r):
+    desc = r["description"]
+    if re.search(
+        r"前端模块|前端部分|frontend[- ]only|front[- ]end only|burpsuite|vulnerability scanner|"
+        r"rate[- ]limit|authentication for|integration with|pagination|"
+        r"for (?:NestJS|FastAPI|Express|Django|Laravel|Flask|Gin|Spring Boot)\b|"
+        r"swagger parser|testcontainers|configuration management|cache backend|"
+        r"\b(?:library|client|CLI|generator|serializer|wrapper|decorator|extension|parser|"
+        r"bindings|toolkit|utilities|instrumentation|documentation|"
+        r"logging|linter|validator|interceptor|ORM|adapter|mocks?|testing|assertions|"
+        r"package|module|integration for|command[- ]line|connector|cache for|helpers?)\b|"
+        r"插件|客户端|命令行|代码生成器|工具类|工具包|前端模板|"
+        r"front[- ]?end framework|UI component|(?:kubernetes|k8s) (?:database )?operator|"
+        r"operator for kubernetes|ingress controller|serverless plugin|"
+        r"\b(?:SDK|plugin|middleware)\b",
+        desc,
+        re.I,
+    ) and not re.search(r"\b(?:API server|standalone server)\b", desc, re.I):
+        return False
+    files = {x.lower() for x in r["files"]}
+    return bool(
+        files
+        & {
+            "server",
+            "cmd",
+            "api",
+            "main.go",
+            "app",
+            "manage.py",
+            "backend",
+            "server.py",
+            "main.py",
+            "server.js",
+            "server.ts",
+            "routes",
+        }
+        or (r["has_docker_compose"] and r["has_dockerfile"])
+        or re.search(
+            r"server|service|backend|back-end|framework|platform|gateway|microservice|"
+            r"restful|rest[- ]api|web app|dashboard|management|proxy|starter|"
+            r"fastapi|django|spring[- ]?boot|nestjs|expressjs|flask|gin-gonic|"
+            r"后端|服务|管理|平台|系统|框架|网关",
+            " ".join([desc, *r["topics"]]),
+            re.I,
+        )
+    )
+
+
 def learn_reject(r, track):
     if listing(r):
         return "list"
@@ -279,21 +400,28 @@ def learn_reject(r, track):
         return "stale"
     if not (r["has_manifest"] or r["has_dockerfile"] or r["has_docker_compose"]):
         return "no_manifest"
-    if track == "agent" and re.search(
-        r"fine[- ]?tun(ing|e)|train(ing)? (your |a )?(llm|model)|proxy patch|deep.learning course|design language",
-        r["description"],
-        re.I,
-    ):
-        return "off_topic"
-    if track == "backend" and re.search(
-        "front[- ]?end framework|UI component", r["description"], re.I
-    ):
-        return "off_topic"
+    if track == "agent" and not agent_project(r):
+        return "no_agent_workflow"
+    if track == "backend" and not backend_project(r):
+        return "no_backend_service"
     if track == "fullstack":
         desc = r["description"]
         if re.search(
-            r"\b(plugin|library|sdk|components|kubernetes|command.line tool|cli tool|full.stack rl)\b",
+            r"\b(plugin|library|sdk|components|kubernetes|command.line tool|cli tool|full.stack rl|"
+            r"testing|mock for|test data|unit testing|generator for testing|"
+            r"client for|api client|js client|javascript client|react component|"
+            r"admin template|dashboard template|template for|data provider|generator|"
+            r"middleware|bundle for|server[- ]only|back[- ]?end only|frontend for|ui for|"
+            r"documentation|static blog|boilerplate for node|carousel|test framework|"
+            r"site generator|data grid|sdk for|orm|utilities|utility|react hooks?|action wrapper|"
+            r"portfolio|landing page|frontend[- ]only|front[- ]end only|static (?:site|website)|"
+            r"static files|frontend module|front[- ]end module|mock library|test library|test utilities|guide for|full[- ]stack guide|"
+            r"personal (?:website|blog)|guide to|study guide|design system|ui kit)\b|前端项目|前端模块|前端部分|学习资料|个人主页",
             desc,
+            re.I,
+        ) or re.search(
+            r"[-_](?:testing|bundle|front[-_]?end|back[-_]?end|ui|fe)(?:[-_]public)?$|^(?:jest-|prisma-fabbrica|next-test-)",
+            r["full_name"].split("/")[-1],
             re.I,
         ):
             return "off_topic"
@@ -302,6 +430,9 @@ def learn_reject(r, track):
             "full[- ]?stack|saas|mern|全栈|前后端|后台管理",
             desc + " " + " ".join(r["topics"]),
         )
+        # Require both sides of the app. A Next config or a root Compose
+        # file is useful corroboration, but neither implies a product on its own.
+        text = " ".join([desc, *topics(r["topics"])])
         ui = f & {
             "frontend",
             "web",
@@ -310,10 +441,18 @@ def learn_reject(r, track):
             "app",
             "pages",
             "components",
+            "apps",
+            "static",
+            "public",
+            "templates",
+            "views",
+            "www",
+            "webapp",
+            "nuxt.config.ts",
             "next.config.js",
             "next.config.ts",
             "next.config.mjs",
-        }
+        } or words("react|vue|angular|svelte|frontend|dashboard|web|ui|前端|网页", text)
         server = f & {
             "server",
             "api",
@@ -324,8 +463,26 @@ def learn_reject(r, track):
             "database",
             "migrations",
             "db",
-        }
-        framework = set(r["topics"]) & {
+            "server.py",
+            "server.ts",
+            "server.js",
+            "drizzle",
+            "manage.py",
+            "go.mod",
+            "pom.xml",
+            "composer.json",
+            "gemfile",
+            "requirements.txt",
+            "pyproject.toml",
+        } or words(
+            "api|auth|backend|server|postgresql|mysql|mongodb|firebase|supabase|prisma|数据库|后端|服务端",
+            text,
+        )
+        app = words(
+            "web app|platform|dashboard|cms|management|blog|collaboration|管理|平台|博客|商城|系统",
+            desc,
+        )
+        framework = set(topics(r["topics"])) & {
             "nextjs",
             "next-js",
             "nuxtjs",
@@ -334,15 +491,9 @@ def learn_reject(r, track):
             "self-hosted",
             "ecommerce",
         }
-        app = words(
-            "web app|platform|dashboard|cms|management|blog|collaboration|管理|平台|博客|商城|系统",
-            desc,
-        )
         if not (
-            stack
-            or (ui and server)
-            or (framework and (ui or server or app))
-            or (r["has_docker_compose"] and (ui or server or "package.json" in f))
+            (ui or stack or app)
+            and (server or stack or r["has_docker_compose"] or (framework and app))
         ):
             return "no_fullstack_evidence"
     if r["stars"] < 200 and local_score(r) < 3:
@@ -379,13 +530,40 @@ def classify(raw, day):
             signals.values(),
         )
     }
-    kind = skill_kind(r)
+    kind = _skill_kind(r)
     evidence = set(r["sources"])
     if words(
         "full[- ]?stack|全栈|前后端分离|saas|mern",
         r["description"] + " " + " ".join(r["topics"]),
     ):
         evidence.add("fullstack")
+    if {"frontend", "backend"} <= set(r["files"]) or {"client", "server"} <= set(
+        r["files"]
+    ):
+        evidence.add("fullstack")
+    # Search queries overlap. Runnable agent apps sometimes ship an incidental
+    # skill pack and are discovered only by the skill query.
+    if (
+        evidence & {"skill", "trending"}
+        and re.search(
+            r"\b(?:RAG|agentic|AI agents?|coding agent|agent framework)\b|智能体|知识库",
+            r["description"],
+            re.I,
+        )
+        and not re.search(r"skills?|mcp server|技能|插件", r["description"], re.I)
+    ):
+        evidence.add("agent")
+    if (
+        evidence & {"fullstack", "skill", "trending"}
+        and "backend" not in evidence
+        and ("fullstack" not in evidence or learn_reject(r, "fullstack"))
+        and re.search(
+            r"backend|back-end|api server|web framework|microservices?|后端|服务端",
+            r["description"],
+            re.I,
+        )
+    ):
+        evidence.add("backend")
     tracks = [t for t in TRACKS if t in evidence and not learn_reject(r, t)]
     if "fullstack" in tracks and "fullstack" in r["sources"]:
         tracks.remove("fullstack")
@@ -397,6 +575,16 @@ def classify(raw, day):
     )
     if (
         kind
+        and not (
+            "agent" in tracks
+            and "skill" in evidence
+            and kind != "single_skill"
+            and not re.search(
+                r"skills?|mcp[- ]?server|技能|插件",
+                r["full_name"] + " " + r["description"],
+                re.I,
+            )
+        )
         and r["stars"] >= 50
         and r["inactive_days"] <= 180
         and len(r["readme"].strip()) >= 300
