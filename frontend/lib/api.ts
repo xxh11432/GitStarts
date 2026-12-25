@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { repoQuery, type ListParams } from './repo-query';
 import type { CompareResultView, ComparisonDetail, ComparisonSummary } from './compare';
 import type {
   ConversationDetail,
@@ -11,6 +12,7 @@ import type {
   OpsMetrics,
   PageResult,
   Profile,
+  RankOverview,
   ReadmeSummary,
   Recommendation,
   Repo,
@@ -29,34 +31,37 @@ async function getJson<T>(url: string): Promise<T> {
   return res.json();
 }
 
-export interface ListParams {
-  q?: string;
-  category?: string;
-  language?: string;
-  topic?: string;
-  platform?: string;
-  license?: string;
-  sort?: string;
-  order?: string;
-  page?: number;
-  size?: number;
-}
+export type { ListParams } from './repo-query';
 
 export async function fetchRepos(params: ListParams): Promise<PageResult<Repo>> {
-  const qs = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== '') {
-      qs.set(key, String(value));
+  return getJson(`${API_BASE}/repos${repoQuery(params)}`);
+}
+
+export type RankType = 'total' | 'active' | 'weekly' | 'monthly' | 'new'
+  | 'learn_agent' | 'learn_backend' | 'learn_fullstack' | 'skill_hot'
+  | 'trending_weekly' | 'trending_monthly';
+
+export async function fetchRankOverview(): Promise<RankOverview | null> {
+  try {
+    // 旧服务可能将 rank/overview 当成 owner/name，不能仅检查 HTTP 状态。
+    const data = await getJson<RankOverview>(`${API_BASE}/repos/rank/overview`);
+    const lists = [data.learnAgent, data.learnBackend, data.learnFullstack,
+      data.hotSkills, data.trendingWeekly, data.trendingMonthly];
+    if (!(data.catalogVersion >= 2) || !lists.every(Array.isArray)) return null;
+    // 单仓来源优先。仅提供整体口径时，也要标明估算或隐藏未就绪的增量。
+    for (const repos of lists) {
+      for (const repo of repos) repo.deltaSource ??= data.deltaMode;
     }
-  });
-  const suffix = qs.toString();
-  return getJson(`${API_BASE}/repos${suffix ? `?${suffix}` : ''}`);
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchRank(
-  type = 'total',
+  type: RankType = 'total',
   language?: string,
-  limit = 20,
+  limit = type.startsWith('learn_') || type === 'trending_monthly' || type === 'skill_hot' ? 30 : 20,
   topic?: string,
 ): Promise<Repo[]> {
   const qs = new URLSearchParams();

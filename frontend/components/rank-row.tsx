@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Clock, GitFork, Star } from 'lucide-react';
 
+import RepoBadges from '@/components/repo-badges';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { languageColor } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
@@ -36,10 +37,12 @@ export default function RankRow({
   repo,
   rank,
   compact = false,
+  monthly = false,
 }: {
   repo: Repo;
   rank: number;
   compact?: boolean;
+  monthly?: boolean;
 }) {
   const updated = formatDate(repo.pushedAt) ?? formatRelativeTime(repo.pushedAt);
 
@@ -112,6 +115,7 @@ export default function RankRow({
             compact ? 'mt-1 text-[10px]' : 'mt-2 text-[11px]',
           )}
         >
+          <RepoBadges repo={repo} monthly={monthly} />
           {repo.language ? (
             <span className="inline-flex items-center gap-1.5">
               <span
