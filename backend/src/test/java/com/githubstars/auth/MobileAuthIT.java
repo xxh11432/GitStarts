@@ -61,6 +61,9 @@ class MobileAuthIT {
     }
 
     private static HttpServer oauth;
+    private static final String RELEASE = "cn.gitstars.app://oauth/github";
+    private static final String DEBUG = "cn.gitstars.app.debug://oauth/github";
+    private static final AtomicReference<String> TOKEN_REDIRECT = new AtomicReference<>();
     private static final AtomicReference<String> EXPECTED_CHALLENGE = new AtomicReference<>();
     private static final AtomicReference<String> GITHUB_ID = new AtomicReference<>("7001");
 
@@ -72,6 +75,11 @@ class MobileAuthIT {
             if (exchange.getRequestURI().getPath().equals("/token")) {
                 String form = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 if (form.contains("client_id=test-client")) {
+                    TOKEN_REDIRECT.set(java.util.Arrays.stream(form.split("&"))
+                            .filter(v -> v.startsWith("redirect_uri="))
+                            .map(v -> java.net.URLDecoder.decode(v.substring("redirect_uri=".length()),
+                                    java.nio.charset.StandardCharsets.UTF_8))
+                            .findFirst().orElse(""));
                     String verifier = java.util.Arrays.stream(form.split("&"))
                             .filter(v -> v.startsWith("code_verifier=")).map(v -> v.substring("code_verifier=".length()))
                             .findFirst().orElse("");
@@ -94,7 +102,8 @@ class MobileAuthIT {
         oauth.start();
         registry.add("app.mobile-github.client-id", () -> "test-client");
         registry.add("app.mobile-github.client-secret", () -> "test-secret");
-        registry.add("app.mobile-github.redirect-uri", () -> "cn.gitstars.app.debug://oauth/github");
+        registry.add("app.mobile-github.redirect-uri", () -> RELEASE);
+        registry.add("app.mobile-github.allow-debug", () -> "true");
         String host = "http://127.0.0.1:" + oauth.getAddress().getPort();
         String prefix = "spring.security.oauth2.client.provider.github.";
         registry.add(prefix + "authorization-uri", () -> host + "/authorize");
@@ -360,11 +369,38 @@ class MobileAuthIT {
 
     private Map<String, String> grant(Browser app) throws Exception {
         var start = app.request("/auth/github/start", Map.of(), 200);
-        assertEquals("cn.gitstars.app.debug://oauth/github", start.path("redirectUri").asText());
+        assertEquals(RELEASE, start.path("redirectUri").asText());
         assertEquals(43, start.path("codeChallenge").asText().length());
         assertEquals(5, start.size());
         EXPECTED_CHALLENGE.set(start.path("codeChallenge").asText());
         return Map.of("state", start.get("state").asText(), "code", tokens.opaque());
+    }
+
+    @Test void githubUsesTheCallbackBoundToEachState() throws Exception {
+        Browser app = new Browser();
+        app.csrf();
+        GITHUB_ID.set("9155");
+        var debug = app.request("/auth/github/start", Map.of("redirectUri", DEBUG), 200);
+        var release = app.request("/auth/github/start", Map.of("redirectUri", RELEASE), 200);
+        assertEquals(DEBUG, debug.path("redirectUri").asText());
+        assertEquals(RELEASE, release.path("redirectUri").asText());
+        for (var start : java.util.List.of(debug, release)) {
+            EXPECTED_CHALLENGE.set(start.get("codeChallenge").asText());
+            TOKEN_REDIRECT.set(null);
+            var grant = Map.of("state", start.get("state").asText(), "code", tokens.opaque());
+            app.request("/auth/github/exchange", grant, 200);
+            assertEquals(start.get("redirectUri").asText(), TOKEN_REDIRECT.get());
+            app.request("/auth/github/exchange", grant, 400);
+        }
+    }
+
+    @Test void githubRejectsCallbacksOutsideConfiguredBuilds() throws Exception {
+        Browser app = new Browser();
+        app.csrf();
+        for (var uri : java.util.List.of("", "https://example.org/", DEBUG + "/extra",
+                DEBUG + "?next=other", "cn.gitstars.app.staging://oauth/github")) {
+            app.request("/auth/github/start", Map.of("redirectUri", uri), 400);
+        }
     }
 
     @Test void githubRequiresOriginalSessionAndExplicitRegistration() throws Exception {

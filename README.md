@@ -266,7 +266,8 @@ uv run python -m worker
 | `SYNC_APPLICATION_BATCH` / `SYNC_APPLICATION_TOPIC_BATCH` | 新增名额优先给可落地成品的条数（默认 1000）/ 单个应用形态 topic 上限（默认 200） |
 | `SYNC_ACTIVE_DAYS` / `SYNC_LANGUAGE_BATCH` | 活跃判定天数（默认 90）/ 每种语言补齐上限（默认 100） |
 | `SYNC_RELEASE_REFRESH` | 每日 Release 刷新上限（默认 2000） |
-| `MOBILE_GITHUB_CLIENT_ID` / `MOBILE_GITHUB_CLIENT_SECRET` / `MOBILE_GITHUB_REDIRECT_URI` | Android 专用 GitHub OAuth App，回调按包名配置，见[移动登录](deploy/mobile-auth.md) |
+| `MOBILE_GITHUB_CLIENT_ID` / `MOBILE_GITHUB_CLIENT_SECRET` / `MOBILE_GITHUB_REDIRECT_URI` | Android 专用 GitHub OAuth App 和默认回调，见[移动登录](deploy/mobile-auth.md) |
+| `MOBILE_GITHUB_ALLOW_DEBUG` | 默认 `false`。设置为 `true` 后，同一移动应用可额外使用已登记的 Debug 回调 |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | 发信服务器、端口（默认 587）、账号、授权密码、发件地址，要求 STARTTLS |
 | `IDENTITY_LOOKUP_KEY` / `IDENTITY_DATA_KEY` | 仅 backend 使用，两把不同的 Base64 编码 32 字节随机密钥。分别用于移动身份查找与加密，缺失时禁用移动身份入口 |
 | `AUTH_GITHUB_CLIENT_ID` / `AUTH_GITHUB_CLIENT_SECRET` | GitHub OAuth App 凭据；回调地址填 `http://<host>/api/auth/github/callback` |

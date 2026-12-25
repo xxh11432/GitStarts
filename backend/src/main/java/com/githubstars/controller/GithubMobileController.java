@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class GithubMobileController {
+    public record StartRequest(String redirectUri) {}
     public record Exchange(String state, String code) {
         @Override public String toString() { return "Exchange"; }
     }
@@ -31,8 +32,10 @@ public class GithubMobileController {
     }
 
     @PostMapping("/auth/github/start")
-    public GithubMobileAuth.Start start(@AuthenticationPrincipal BusinessPrincipal principal, HttpServletRequest request) {
-        return github.start(AuthScope.login(principal, request));
+    public GithubMobileAuth.Start start(@RequestBody(required = false) StartRequest body,
+                                         @AuthenticationPrincipal BusinessPrincipal principal,
+                                         HttpServletRequest request) {
+        return github.start(AuthScope.login(principal, request), body == null ? null : body.redirectUri());
     }
 
     @PostMapping("/auth/github/exchange")

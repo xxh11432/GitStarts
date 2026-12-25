@@ -103,6 +103,7 @@ app:
     client-id: ${MOBILE_GITHUB_CLIENT_ID:}
     client-secret: ${MOBILE_GITHUB_CLIENT_SECRET:}
     redirect-uri: ${MOBILE_GITHUB_REDIRECT_URI:}
+    allow-debug: ${MOBILE_GITHUB_ALLOW_DEBUG:false}
   identity:
     lookup-key: ${IDENTITY_LOOKUP_KEY:}
     data-key: ${IDENTITY_DATA_KEY:}
