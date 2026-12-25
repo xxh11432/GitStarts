@@ -43,6 +43,7 @@ from app.graphs.chat_graph import (
     _usage,
 )
 from app.graphs.state import AgentChatState
+from app.services.intent_routing import detect_intent
 
 logger = structlog.get_logger("react_executor")
 
@@ -313,6 +314,17 @@ def build_react_graph(
                     content=f"多轮指代改写参考（调用检索或文档工具时优先使用）：{standalone}"
                 ),
             ]
+        latest = next(
+            (_message_text(m) for m in reversed(messages) if isinstance(m, HumanMessage)), ""
+        )
+        intent = detect_intent(standalone or latest)
+        if intent.rank_type:
+            trimmed.append(SystemMessage(content=f"请调用 get_rank，type={intent.rank_type}。"))
+        elif intent.pool_type:
+            hint = f"检索仓库时使用 poolType={intent.pool_type}"
+            if intent.track:
+                hint += f"，track={intent.track}"
+            trimmed.append(SystemMessage(content=hint))
         updates["llm_input_messages"] = trimmed
         return updates
 
@@ -724,7 +736,7 @@ class ReactChatExecutor:
         added = False
         for ref in refs:
             full_name = ref.get("fullName")
-            if full_name and full_name not in known:
+            if full_name and full_name not in known and ref.get("inCatalog") is not False:
                 self.refs.append(ref)
                 known.add(full_name)
                 added = True

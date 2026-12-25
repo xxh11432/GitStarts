@@ -53,7 +53,12 @@ def build_backend(settings: Settings) -> BackendClient:
 
 def build_llm(settings: Settings) -> Any:
     model = build_chat_model(settings)
-    return model.bind_tools(TOOL_SCHEMAS)
+    schemas = [
+        tool
+        for tool in TOOL_SCHEMAS
+        if settings.chat_retrieve_enabled or tool["function"]["name"] != "retrieve_repos"
+    ]
+    return model.bind_tools(schemas)
 
 
 @router.post("/chat/stream")
@@ -164,6 +169,7 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
         reranker=reranker,
         cache=cache,
         llm=llm if use_react else None,
+        user_query=user_text,
         user_id=user_id,
     )
 

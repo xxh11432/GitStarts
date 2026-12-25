@@ -33,6 +33,11 @@ def estimate_tokens(text: str) -> int:
     return cjk + words + punct
 
 
+def summary_chunk(content: str) -> Chunk:
+    """A dossier is one point, independent of README window settings."""
+    return _make_chunk("repo_summary", content, estimate_tokens(content))
+
+
 def chunk_markdown(
     content: str,
     *,

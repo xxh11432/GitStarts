@@ -117,7 +117,7 @@ async def run_summary_backfill(
             if not items:
                 break
             for item in items:
-                if item.get("repoSummary"):
+                if item.get("inCatalog") is False or item.get("repoSummary"):
                     stats["skipped"] += 1
                     continue
                 try:
