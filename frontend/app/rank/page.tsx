@@ -7,7 +7,7 @@ import RankRow from '@/components/rank-row';
 import TagCloud, { type RankTag } from '@/components/rank/tag-cloud';
 import { Button } from '@/components/ui/button';
 import { fetchMeta, fetchRank, type RankType } from '@/lib/api';
-import { deltaNote } from '@/lib/labels';
+import { deltaNote, formatStarDelta } from '@/lib/labels';
 import { hasCatalog } from '@/lib/repo-query';
 import type { FacetItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -21,10 +21,10 @@ const CATALOG_TABS: RankTab[] = [
   { key: 'learn_backend', label: '后端可学', hint: '按可学习度推荐后端项目，评分考虑本地运行条件、代码规模、文档和测试。' },
   { key: 'learn_fullstack', label: '全栈可学', hint: '按可学习度推荐前后端完整项目，可在详情页查看本地运行准备清单。' },
   { key: 'skill_hot', label: '热门 Skill', hint: '技能包、单技能、MCP 和编程工作流按综合增速排序，同分时优先看 Star 数。' },
-  { key: 'trending_weekly', label: '本周热榜', hint: '近 7 天 Star 净增量榜，最多展示 20 个项目。' },
-  { key: 'trending_monthly', label: '本月热榜', hint: '近 30 天 Star 净增量榜，最多展示 30 个项目。' },
-  { key: 'frontier', label: '前沿高星', hint: '收录时近 30 天有推送的工程项目，按累计 Star 排序，同分时优先看近 7 天净增量和最近推送。' },
-  { key: 'frontier_growth', label: '前沿增速', hint: '按近 7 天和 30 天的 Star 综合增速排序。快照不足时，同分项目按累计 Star 排列。' },
+  { key: 'trending_weekly', label: '本周热榜', hint: '按近 7 天 Star 增量展示前 20 名，包含 2025 年以来的前沿高星项目。' },
+  { key: 'trending_monthly', label: '本月热榜', hint: '按近 30 天 Star 增量展示前 30 名，包含 2025 年以来的前沿高星项目。' },
+  { key: 'frontier', label: '前沿高星', hint: '2025 年以来创建、收录前 30 天有推送的高星爆款，按累计 Star 排序，同分时优先看近 7 天净增量和最近推送。' },
+  { key: 'frontier_growth', label: '前沿增速', hint: '按近 7 天和 30 天的 Star 综合增速排序。快照不足的时段按仓龄和累计 Star 估算。' },
 ];
 
 const LEGACY_TABS: RankTab[] = [
@@ -96,6 +96,11 @@ export default async function RankPage({
   const type = current.key;
   const visibleTabs = tabs.some((tab) => tab.key === type) ? tabs : [...tabs, current];
   const monthly = type === 'trending_monthly' || type === 'monthly';
+  // Keep the hot board strictly ordered by its own window. Show other high-star projects separately.
+  const highlights = type.startsWith('trending_') && !unavailable
+    ? (await fetchRank('frontier', language, 9, topic).catch(() => []))
+      .filter((repo) => repo.poolType === 'frontier' && !items.some((item) => item.id === repo.id))
+    : [];
   const note = deltaNote(items, undefined, meta.snapshotDate);
   const tags = buildTags(meta.languages, meta.topics);
 
@@ -153,6 +158,30 @@ export default async function RankPage({
         selectedLanguage={language}
         selectedTopic={topic}
       />
+
+      {highlights.length ? (
+        <aside className="rounded-xl border border-border bg-card p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">2025+ 高星爆款</h2>
+            <Link href={tabHref('frontier', language, topic)} className="text-xs text-primary hover:underline">
+              本期榜外 · 按累计 Star 查看
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {highlights.map((repo) => {
+              const delta = formatStarDelta(repo, monthly);
+              return (
+                <Link key={repo.id} href={'/repos/' + repo.fullName}
+                  className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs hover:bg-accent">
+                  <span className="break-all font-medium">{repo.fullName}</span>
+                  <span className="tabular-nums text-muted-foreground">{repo.stars.toLocaleString('zh-CN')} ★</span>
+                  {delta ? <span className="text-primary">{delta}{repo.deltaSource === 'estimated' ? '（估）' : ''}</span> : null}
+                </Link>
+              );
+            })}
+          </div>
+        </aside>
+      ) : null}
 
       {items.length === 0 ? (
         <EmptyState

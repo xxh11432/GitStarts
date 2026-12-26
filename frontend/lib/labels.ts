@@ -34,7 +34,7 @@ export function deltaNote(items: Repo[], mode?: Repo['deltaSource'], date?: stri
   return [
     date && `快照日期 ${date}`,
     sources.has('snapshot') && '按每日快照计算 Star 净增量',
-    sources.has('estimated') && '标有「估」的增量按仓龄估算',
+    sources.has('estimated') && '标有「估」的增量按仓龄估算，使用日均 Star 乘以对应天数',
     sources.has('pending') && '快照累计中，数据不足的项目暂不显示增量',
   ].filter(Boolean).join(' · ');
 }

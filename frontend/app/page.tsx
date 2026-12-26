@@ -117,7 +117,7 @@ function Highlights({ overview }: { overview: RankOverview }) {
         <section className="flex flex-col gap-4">
           <SectionHeading index="05" title="前沿高星观察" href="/rank?type=frontier" actionLabel="查看榜单" />
           <p className="text-xs leading-relaxed text-muted-foreground">
-            收录时近 30 天有推送的高星项目，按累计 Star 排序。也可以
+            2025 年以来创建、收录前 30 天有推送的高星爆款，按累计 Star 排序。也可以
             <Link className="text-primary hover:underline" href="/rank?type=frontier_growth">按增速查看</Link>。
           </p>
           <Cards items={overview.frontier.slice(0, 6)} />

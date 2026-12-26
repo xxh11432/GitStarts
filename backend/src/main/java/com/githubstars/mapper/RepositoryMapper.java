@@ -54,6 +54,13 @@ public interface RepositoryMapper extends BaseMapper<Repository> {
             "GROUP BY skill_kind ORDER BY cnt DESC, name")
     List<Map<String, Object>> countBySkillKind(@Param("active") boolean active);
 
+    @Select("""
+            SELECT r.id FROM repositories r JOIN repo_star_snapshots s ON s.repo_id=r.id
+              AND s.snapshot_date=DATE_SUB(r.last_snapshot_date, INTERVAL #{days} DAY)
+            WHERE r.in_catalog=1 AND r.pool_type='frontier' AND r.delta_source='estimated'
+            """)
+    List<Long> measuredFrontierIds(@Param("days") int days);
+
     @Select("SELECT MAX(last_snapshot_date) FROM repositories WHERE #{active} = 0 OR in_catalog = 1")
     LocalDate snapshotDate(@Param("active") boolean active);
 

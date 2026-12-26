@@ -40,10 +40,26 @@ class RankServiceTest {
         ranks.rank(type, null, null, 0, null, null, null);
         ArgumentCaptor<Wrapper<Repository>> query = ArgumentCaptor.captor();
         verify(mapper).selectList(query.capture());
-        String sql = query.getValue().getSqlSegment();
-        assertThat(sql).contains("in_catalog", "ORDER BY star_delta_" + days + "d DESC", "heat_score",
-                "velocity_score DESC, stars DESC, id DESC LIMIT " + limit);
-        if (type.startsWith("trending")) assertThat(sql).contains("pool_type", "OR is_hot_featured");
+        String sql = query.getValue().getSqlSegment().replace(", ", ",");
+        assertThat(sql).contains("in_catalog", "ORDER BY star_delta_" + days + "d DESC",
+                "velocity_score DESC,stars DESC,id DESC LIMIT " + limit);
+        if (type.startsWith("trending")) {
+            assertThat(sql).contains("pool_type", "OR is_hot_featured").doesNotContain("heat_score");
+        } else assertThat(sql).contains("heat_score");
+    }
+
+    @Test void hotBoardShowsSourceForTheRequestedWindow() {
+        var repo = new Repository();
+        repo.setId(42L);
+        repo.setPoolType("frontier");
+        repo.setLastSnapshotDate(LocalDate.now());
+        repo.setDeltaSource("estimated");
+        when(mapper.selectList(any())).thenReturn(List.of(repo));
+        when(mapper.measuredFrontierIds(7)).thenReturn(List.of(42L));
+        assertThat(ranks.rank("trending_monthly", null, null, 30, null, null, null).get(0).deltaSource())
+                .isEqualTo("estimated");
+        assertThat(ranks.rank("trending_weekly", null, null, 20, null, null, null).get(0).deltaSource())
+                .isEqualTo("snapshot");
     }
 
     @Test void legacyFallbackBeforeFirstSnapshot() {
