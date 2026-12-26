@@ -39,6 +39,7 @@ REPO = {
         ("skill", "mcp_server", [], "mcp-server"),
         ("skill", "coding_harness", [], "coding-harness"),
         ("trending", None, [], "trending-app"),
+        ("frontier", None, [], "frontier-project"),
     ],
 )
 def test_dossier(pool: str, kind: str | None, tags: list[str], form: str) -> None:
@@ -188,10 +189,10 @@ async def test_shadow_index_and_translation_select_only_target_version() -> None
     assert all(point.payload["in_catalog"] for point in vector.upserted)
 
 
-@pytest.mark.parametrize("pool", ["trending", "skill"])
+@pytest.mark.parametrize("pool", ["trending", "skill", "frontier"])
 async def test_summary_only_replaces_existing_chunks(pool: str) -> None:
     settings = Settings(
-        catalog_summary_only_pools="trending, skill",
+        catalog_summary_only_pools="trending, skill, frontier",
         index_manifests_enabled=True,
         index_chunk_max_tokens=5,
     )

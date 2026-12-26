@@ -16,6 +16,10 @@ _SKILL = re.compile(
     r"技能包|技能库|\b(?:skills?|claude[ -]?code|codex|mcp|coding[ -]?harness)\b",
     re.I | re.ASCII,
 )
+_FRONTIER = re.compile(
+    r"高星|高\s*stars?|前沿|行业标杆|\b(?:frontier|high[ -]star(?:red)?)\b", re.I | re.ASCII
+)
+_GROWTH = re.compile(r"增长|增速|增量|涨星|新增|涨幅|\b(?:growth|velocity)\b", re.I | re.ASCII)
 _HOT = re.compile(
     r"本[周月].{0,8}(?:热|火)|最近.{0,6}(?:火|热)|热榜|热门|"
     r"\b(?:trending|hot|hottest)\b",
@@ -108,7 +112,11 @@ def detect_intent(query: str, arguments: dict[str, Any] | None = None) -> Catalo
             pool = "skill"
         elif _LEARN.search(query) or track:
             pool = "learnable"
-    if _HOT.search(query):
+        elif _FRONTIER.search(query):
+            pool = "frontier"
+    if pool == "frontier":
+        rank = "frontier_growth" if _GROWTH.search(query) else "frontier"
+    elif _HOT.search(query):
         if pool == "skill":
             rank = "skill_hot"
         else:

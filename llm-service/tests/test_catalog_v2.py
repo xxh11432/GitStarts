@@ -33,7 +33,15 @@ RANKS = [
     "skill_hot",
     "trending_weekly",
     "trending_monthly",
+    "frontier",
+    "frontier_growth",
 ]
+
+
+def test_learning_stays_in_learnable() -> None:
+    intent = detect_intent("高星后端项目学习源码")
+    assert (intent.pool_type, intent.track, intent.rank_type) == ("learnable", "backend", None)
+    assert not intent.accepts({"poolType": "frontier"})
 
 
 def test_catalog_filter() -> None:
@@ -158,6 +166,11 @@ async def test_rank_passthrough(rank: str) -> None:
 @pytest.mark.parametrize(
     ("query", "rank"),
     [
+        ("高星项目", "frontier"),
+        ("最新前沿项目", "frontier"),
+        ("行业标杆", "frontier"),
+        ("前沿项目本周增速", "frontier_growth"),
+        ("最近热门高星仓库的 Star 增量", "frontier_growth"),
         ("本周热门", "trending_weekly"),
         ("最近火的仓库", "trending_weekly"),
         ("本月热榜", "trending_monthly"),

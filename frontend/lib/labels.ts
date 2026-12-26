@@ -9,7 +9,7 @@ export function originalDescription(repo: Pick<Repo, 'description' | 'descriptio
   return original !== repoDescription(repo) ? original : '';
 }
 
-export const POOL_LABELS = { learnable: '可学习项目', skill: 'Skill 与 MCP', trending: '热榜风向标' };
+export const POOL_LABELS = { learnable: '可学习项目', skill: 'Skill 与 MCP', trending: '热榜风向标', frontier: '前沿高星' };
 export const TRACK_LABELS = { agent: 'Agent', backend: '后端', fullstack: '全栈' };
 export const SKILL_KIND_LABELS = {
   skill_pack: '技能包', single_skill: '单技能', mcp_server: 'MCP', coding_harness: '工作流',

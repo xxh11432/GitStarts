@@ -39,7 +39,7 @@ export async function fetchRepos(params: ListParams): Promise<PageResult<Repo>> 
 
 export type RankType = 'total' | 'active' | 'weekly' | 'monthly' | 'new'
   | 'learn_agent' | 'learn_backend' | 'learn_fullstack' | 'skill_hot'
-  | 'trending_weekly' | 'trending_monthly';
+  | 'trending_weekly' | 'trending_monthly' | 'frontier' | 'frontier_growth';
 
 export async function fetchRankOverview(): Promise<RankOverview | null> {
   try {
@@ -47,6 +47,7 @@ export async function fetchRankOverview(): Promise<RankOverview | null> {
     const data = await getJson<RankOverview>(`${API_BASE}/repos/rank/overview`);
     const lists = [data.learnAgent, data.learnBackend, data.learnFullstack,
       data.hotSkills, data.trendingWeekly, data.trendingMonthly];
+    if (data.frontier != null) lists.push(data.frontier);
     if (!(data.catalogVersion >= 2) || !lists.every(Array.isArray)) return null;
     // 单仓来源优先。仅提供整体口径时，也要标明估算或隐藏未就绪的增量。
     for (const repos of lists) {
@@ -61,7 +62,7 @@ export async function fetchRankOverview(): Promise<RankOverview | null> {
 export async function fetchRank(
   type: RankType = 'total',
   language?: string,
-  limit = type.startsWith('learn_') || type === 'trending_monthly' || type === 'skill_hot' ? 30 : 20,
+  limit = type.startsWith('frontier') ? 100 : type.startsWith('learn_') || type === 'trending_monthly' || type === 'skill_hot' ? 30 : 20,
   topic?: string,
 ): Promise<Repo[]> {
   const qs = new URLSearchParams();

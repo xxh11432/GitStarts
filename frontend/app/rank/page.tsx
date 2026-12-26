@@ -23,6 +23,8 @@ const CATALOG_TABS: RankTab[] = [
   { key: 'skill_hot', label: '热门 Skill', hint: '技能包、单技能、MCP 和编程工作流按综合增速排序，同分时优先看 Star 数。' },
   { key: 'trending_weekly', label: '本周热榜', hint: '近 7 天 Star 净增量榜，最多展示 20 个项目。' },
   { key: 'trending_monthly', label: '本月热榜', hint: '近 30 天 Star 净增量榜，最多展示 30 个项目。' },
+  { key: 'frontier', label: '前沿高星', hint: '收录时近 30 天有推送的工程项目，按累计 Star 排序，同分时优先看近 7 天净增量和最近推送。' },
+  { key: 'frontier_growth', label: '前沿增速', hint: '按近 7 天和 30 天的 Star 综合增速排序。快照不足时，同分项目按累计 Star 排列。' },
 ];
 
 const LEGACY_TABS: RankTab[] = [
@@ -84,7 +86,7 @@ export default async function RankPage({
   let items;
   let unavailable = false;
   try {
-    const limit = current.key === 'trending_weekly' ? 20 : 30;
+    const limit = current.key.startsWith('frontier') ? 100 : current.key === 'trending_weekly' ? 20 : 30;
     items = (await fetchRank(current.key, language, limit, topic)).slice(0, limit);
   } catch {
     unavailable = true;

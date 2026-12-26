@@ -70,7 +70,22 @@ class RankServiceTest {
         assertThat(query.getValue().getSqlSegment()).contains("in_catalog", "pushed_at", "stars DESC");
     }
 
-    @Test void overviewComputesAllSixSectionsAndCachesOnce() {
+    @ParameterizedTest
+    @CsvSource({"frontier,0,30", "frontier,100,100", "frontier_growth,20,20", "frontier_growth,0,30"})
+    void frontierRanksOnlyActiveMembers(String type, int limit, int expected) {
+        ranks.rank(type, null, null, limit, null, null, false);
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Repository>> query =
+                ArgumentCaptor.captor();
+        verify(mapper).selectList(query.capture());
+        String order = type.equals("frontier")
+                ? "stars DESC,star_delta_7d DESC,pushed_at DESC"
+                : "velocity_score DESC,star_delta_7d DESC,stars DESC";
+        assertThat(query.getValue().getSqlSegment().replace(", ", ","))
+                .contains("in_catalog =", "pool_type =").endsWith("ORDER BY " + order + ",id DESC LIMIT " + expected);
+        assertThat(query.getValue().getParamNameValuePairs().values()).containsExactlyInAnyOrder(true, "frontier");
+    }
+
+    @Test void overviewComputesAllSevenSectionsAndCachesOnce() {
         when(cache.catalogKey("rank:overview")).thenReturn("rank:overview");
         when(mapper.snapshotDate(true)).thenReturn(LocalDate.now());
         when(mapper.deltaMode(true)).thenReturn("estimated");
@@ -81,12 +96,14 @@ class RankServiceTest {
         assertThat(overview.learnAgent()).hasSize(1);
         assertThat(overview.hotSkills()).hasSize(1);
         ArgumentCaptor<Wrapper<Repository>> query = ArgumentCaptor.captor();
-        verify(mapper, times(6)).selectList(query.capture());
+        verify(mapper, times(7)).selectList(query.capture());
         var sql = query.getAllValues().stream().map(Wrapper::getSqlSegment).toList();
         assertThat(sql.subList(0, 3)).allSatisfy(s -> assertThat(s)
                 .contains("JSON_CONTAINS(tracks", "learn_score DESC", "velocity_score DESC", "LIMIT 6"));
         assertThat(sql.get(3)).contains("pool_type", "velocity_score DESC");
         assertThat(sql.subList(3, 6)).allSatisfy(s -> assertThat(s).endsWith("LIMIT 10"));
+        assertThat(overview.frontier()).hasSize(1);
+        assertThat(sql.get(6)).contains("pool_type", "stars DESC").endsWith("LIMIT 6");
         verify(cache).set("rank:overview", overview, Duration.ofMinutes(10));
     }
 }

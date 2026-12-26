@@ -23,8 +23,8 @@ README_INPUT_CHARS = 6000
 _SYSTEM_PROMPT = (
     "Write ONE plain-text English paragraph of at most 500 characters for a student "
     "choosing a repository to run locally and study. Start with the product form "
-    "(learning-project, starter-kit, agent-skill, mcp-server, coding-harness, or "
-    "trending-app). Describe the purpose, learning takeaways and target track "
+    "(learning-project, starter-kit, agent-skill, mcp-server, coding-harness, "
+    "trending-app, or frontier-project). Describe the purpose, learning takeaways and target track "
     "(agent, backend, fullstack), local setup effort and deploy mode (docker-compose, "
     "docker, local-dev, local-cli, hybrid), API key requirements, difficulty "
     "(beginner, intermediate, advanced), scope/size, stars, activity, license and "
@@ -85,6 +85,8 @@ def fallback_summary(metadata: dict[str, object]) -> str:
             "single_skill": "agent-skill",
             "skill_pack": "agent-skill",
         }.get(str(kind), "unknown")
+    elif pool == "frontier":
+        form = "frontier-project"
     elif pool == "trending":
         form = "trending-app"
     elif pool == "learnable":

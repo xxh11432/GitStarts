@@ -44,7 +44,9 @@ class CatalogIntegrationTest {
         when(tags.selectTopicArrays(true)).thenReturn(List.of("[\"agent\",\"ai-agent\",\"awesome\"]",
                 "[\"agents\",\"open-source\",\"github\"]"));
         when(mapper.countByLanguage(true)).thenReturn(List.of(Map.of("name", "C++", "cnt", 2L)));
+        when(mapper.countByPoolType(true)).thenReturn(List.of(Map.of("name", "frontier", "cnt", 100L)));
         var meta = new MetaService(mapper, tags, new Categorizer(), cache, catalog, assembler).meta();
+        assertThat(meta.pools()).containsExactly(new FacetItem("前沿高星", "frontier", 100));
         assertThat(meta.topics()).containsExactly(new FacetItem("ai-agents", "ai-agents", 2));
         assertThat(meta.languages()).containsExactly(new FacetItem("C++", "cpp", 2));
         verify(mapper).countByCategory(true);

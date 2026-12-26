@@ -43,7 +43,7 @@ export interface Repo {
   pushedAt?: string;
   createdAt?: string;
   repoSummary?: string;
-  poolType?: 'learnable' | 'skill' | 'trending';
+  poolType?: 'learnable' | 'skill' | 'trending' | 'frontier';
   track?: 'agent' | 'backend' | 'fullstack';
   tracks?: string[];
   skillKind?: 'skill_pack' | 'single_skill' | 'mcp_server' | 'coding_harness';
@@ -83,6 +83,7 @@ export interface RankOverview {
   hotSkills: Repo[];
   trendingWeekly: Repo[];
   trendingMonthly: Repo[];
+  frontier?: Repo[];
 }
 
 export interface ReadmeSummary {

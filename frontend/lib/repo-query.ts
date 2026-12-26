@@ -69,7 +69,7 @@ export function readRepoFilters(
   return {
     ...base, pool, order,
     sort: sort ?? option(CATALOG_SORTS, value('sort')),
-    track: option(TRACK_LABELS, value('track')),
+    track: pool === 'frontier' ? undefined : option(TRACK_LABELS, value('track')),
     difficulty: option(DIFFICULTY_LABELS, value('difficulty')),
     deployMode: option(DEPLOY_MODE_LABELS, value('deployMode')),
     skillKind: pool === 'skill' ? skillKind : undefined,
