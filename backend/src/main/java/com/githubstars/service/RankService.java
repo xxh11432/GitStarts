@@ -71,8 +71,13 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
                 boolean trending = board.startsWith("trending_");
                 if (trending) {
                     query.and(w -> w.eq(Repository::getPoolType, "trending").or().eq(Repository::getIsHotFeatured, true));
+                    if (weekly) query.orderByDesc(Repository::getStarDelta7d);
+                    else query.orderByDesc(Repository::getStarDelta30d);
+                    query.orderByDesc(Repository::getVelocityScore, Repository::getStars, Repository::getId)
+                            .last("LIMIT " + limit);
+                    return hotRows(query, weekly ? 7 : 30);
                 }
-                if (!v2 && !trending && repositories.snapshotDate(catalog.filterInCatalog()) == null) {
+                if (!v2 && repositories.snapshotDate(catalog.filterInCatalog()) == null) {
                     query.ge(Repository::getPushedAt, LocalDateTime.now().minusDays(weekly ? 7 : 30))
                             .orderByDesc(Repository::getStars);
                 } else {
@@ -100,6 +105,19 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
             default -> query.orderByDesc(Repository::getStars);
         }
         return fetch(query.orderByDesc(Repository::getId).last("LIMIT " + limit));
+    }
+
+    private List<RepoResponse> hotRows(LambdaQueryWrapper<Repository> query, int days) {
+        var rows = repositories.selectList(query);
+        // Between days 7 and 30 the weekly result may be real while the combined score is estimated.
+        var partial = rows.stream().filter(r -> "frontier".equals(r.getPoolType())
+                && r.getLastSnapshotDate() != null && "estimated".equals(r.getDeltaSource())).toList();
+        if (!partial.isEmpty()) {
+            var measured = repositories.measuredFrontierIds(days);
+            return rows.stream().map(r -> assembler.toResponse(r,
+                    measured.contains(r.getId()) ? "snapshot" : r.getDeltaSource())).toList();
+        }
+        return rows.stream().map(assembler::toResponse).toList();
     }
 
     private List<RepoResponse> fetch(LambdaQueryWrapper<Repository> query) {

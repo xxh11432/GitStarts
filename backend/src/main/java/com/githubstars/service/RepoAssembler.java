@@ -19,6 +19,10 @@ public class RepoAssembler {
     }
 
     public RepoResponse toResponse(Repository repo) {
+        return toResponse(repo, repo.getDeltaSource());
+    }
+
+    RepoResponse toResponse(Repository repo, String deltaSource) {
         boolean visible = !Boolean.FALSE.equals(repo.getInCatalog());
         return new RepoResponse(
                 repo.getId(),
@@ -50,7 +54,7 @@ public class RepoAssembler {
                 repo.getIsHotFeatured(), repo.getSizeKb(), repo.getIsFork(), repo.getIsTemplate(),
                 new RepoResponse.LocalSignals(repo.getHasDockerCompose(), repo.getHasDockerfile(),
                         repo.getHasEnvExample(), repo.getHasManifest(), repo.getHasTests(), repo.getHasReadmeSetup()),
-                repo.getStarDelta7d(), repo.getStarDelta30d(), repo.getDeltaSource(), repo.getVelocityScore(),
+                repo.getStarDelta7d(), repo.getStarDelta30d(), deltaSource, repo.getVelocityScore(),
                 repo.getLastSnapshotDate(), visible, repo.getCatalogVersion(),
                 visible ? null : "该仓库为早期历史收录，已移出当前主目录");
     }

@@ -45,6 +45,26 @@ class SnapshotServiceTest {
         assertNull(pending.month());
     }
 
+    @Test void frontierUsesBothWindowsUntilEachBaselineArrives() {
+        var created = today.minusDays(500);
+        var cold = SnapshotService.calculate(50000, null, null, created, today, "frontier");
+        assertEquals(new SnapshotService.Delta(700, 3000, "estimated", 304), cold);
+        var partial = SnapshotService.calculate(50000, 50010, null, created, today, "frontier");
+        assertEquals(-10, partial.week());
+        assertEquals(3000, partial.month());
+        assertEquals("estimated", partial.source());
+        var monthOnly = SnapshotService.calculate(50000, null, 48000, created, today, "frontier");
+        assertEquals(700, monthOnly.week());
+        assertEquals(2000, monthOnly.month());
+        assertEquals("estimated", monthOnly.source());
+        var measured = SnapshotService.calculate(50000, 49990, 49000, created, today, "frontier");
+        assertEquals(10, measured.week());
+        assertEquals(1000, measured.month());
+        assertEquals("snapshot", measured.source());
+        assertEquals("pending", SnapshotService.calculate(50000, null, null,
+                LocalDate.of(2024, 12, 31), today, "frontier").source());
+    }
+
     @Test void captureWritesOnlyCompleteGraphqlAliasesAndUsesExactDates() throws Exception {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), Repository.class);
         var repositories = mock(RepositoryMapper.class);

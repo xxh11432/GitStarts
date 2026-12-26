@@ -31,7 +31,8 @@ public record SnapshotService(RepositoryMapper repositories, RepoStarSnapshotMap
         long after = 0;
         while (true) {
             var batch = repositories.selectList(new LambdaQueryWrapper<Repository>()
-                    .select(Repository::getId, Repository::getOwner, Repository::getName, Repository::getCreatedAt)
+                    .select(Repository::getId, Repository::getOwner, Repository::getName,
+                            Repository::getCreatedAt, Repository::getPoolType)
                     .eq(Repository::getInCatalog, true).gt(Repository::getId, after)
                     .orderByAsc(Repository::getId).last("LIMIT 50"));
             if (batch.isEmpty()) break;
@@ -67,7 +68,7 @@ public record SnapshotService(RepositoryMapper repositories, RepoStarSnapshotMap
             int issues = node.get("issues").get("totalCount").asInt();
             var pushed = SyncService.parseDate(node.path("pushedAt"));
             var delta = calculate(stars, weekly.get(id), monthly.get(id),
-                    repo.getCreatedAt() == null ? null : repo.getCreatedAt().toLocalDate(), date);
+                    repo.getCreatedAt() == null ? null : repo.getCreatedAt().toLocalDate(), date, repo.getPoolType());
             snapshots.upsert(new RepoStarSnapshot(id, date, stars, forks, issues));
             // Explicit SET also clears stale deltas when a historical day is missing.
             repositories.update(null, new LambdaUpdateWrapper<Repository>()
@@ -85,11 +86,23 @@ public record SnapshotService(RepositoryMapper repositories, RepoStarSnapshotMap
     record Delta(Integer week, Integer month, String source, int velocity) {}
 
     static Delta calculate(int stars, Integer previousWeek, Integer previousMonth, LocalDate created, LocalDate date) {
+        return calculate(stars, previousWeek, previousMonth, created, date, null);
+    }
+
+    static Delta calculate(int stars, Integer previousWeek, Integer previousMonth, LocalDate created, LocalDate date,
+                           String pool) {
         Integer week = previousWeek == null ? null : stars - previousWeek;
         Integer month = previousMonth == null ? null : stars - previousMonth;
         long age = created == null ? Long.MAX_VALUE : ChronoUnit.DAYS.between(created, date);
         String source = week == null ? "pending" : "snapshot";
-        if (week == null && age >= 0 && age <= 90) {
+        boolean breakout = "frontier".equals(pool) && created != null
+                && !created.isBefore(LocalDate.of(2025, 1, 1)) && age >= 0;
+        // Estimate only the missing window. Combined velocity remains estimated until both are measured.
+        if (breakout && month == null) {
+            month = (int) Math.round(stars * 30.0 / Math.max(1, age));
+            source = "estimated";
+        }
+        if (week == null && (breakout || (age >= 0 && age <= 90))) {
             week = (int) Math.round(stars * 7.0 / Math.max(1, age));
             source = "estimated";
         }

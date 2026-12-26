@@ -52,7 +52,9 @@ public record CatalogRefreshService(RepositoryMapper repositories, GithubClient 
                 .orderByDesc(Repository::getStarDelta7d, Repository::getVelocityScore, Repository::getId)
                 .last("LIMIT 100")).stream().map(Repository::getId).toList());
         for (Repository old : repositories.selectList(new LambdaQueryWrapper<Repository>()
-                .select(Repository::getId).eq(Repository::getInCatalog, true).eq(Repository::getIsHotFeatured, true))) {
+                .select(Repository::getId).eq(Repository::getInCatalog, true)
+                // Frontier membership is curated, independent of the rotating featured slots.
+                .in(Repository::getPoolType, "learnable", "skill").eq(Repository::getIsHotFeatured, true))) {
             if (!hot.remove(old.getId())) {
                 repositories.update(null, new LambdaUpdateWrapper<Repository>()
                         .eq(Repository::getId, old.getId()).set(Repository::getIsHotFeatured, false));

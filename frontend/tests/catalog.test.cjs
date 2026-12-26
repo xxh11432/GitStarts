@@ -82,6 +82,13 @@ test('weekly and monthly deltas distinguish zero, missing, pending and estimated
   assert.match(labels.deltaNote([repo], 'pending', '2026-12-25'), /2026-12-25.*估算.*快照累计中/);
 });
 
+test('both hot windows label cold-start frontier estimates and preserve measured deltas', () => {
+  const repo = { poolType: 'frontier', starDelta7d: 700, starDelta30d: 3000, deltaSource: 'estimated' };
+  assert.match(badges(repo, false), /\+700\/周.*估/);
+  assert.match(badges(repo, true), /\+3000\/月.*估/);
+  assert.doesNotMatch(badges({ ...repo, deltaSource: 'snapshot' }, false), /估/);
+});
+
 test('legacy metadata suppresses V2 filters and preserves old sorts and search links', () => {
   assert.equal(hasCatalog({}), false);
   assert.equal(hasCatalog({ catalogVersion: 1, pools: [{}] }), false);
