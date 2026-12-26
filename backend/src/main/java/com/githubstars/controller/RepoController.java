@@ -5,6 +5,8 @@ import com.githubstars.dto.RankOverview;
 import com.githubstars.service.CatalogFilter;
 import com.githubstars.dto.ReadmeSummary;
 import com.githubstars.dto.RepoResponse;
+import com.githubstars.dto.RepoHistory;
+import com.githubstars.service.SnapshotService;
 import com.githubstars.service.RankService;
 import com.githubstars.service.RepoService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,10 +23,12 @@ public class RepoController {
 
     private final RepoService repoService;
     private final RankService rankService;
+    private final SnapshotService snapshots;
 
-    public RepoController(RepoService repoService, RankService rankService) {
+    public RepoController(RepoService repoService, RankService rankService, SnapshotService snapshots) {
         this.repoService = repoService;
         this.rankService = rankService;
+        this.snapshots = snapshots;
     }
 
     @GetMapping
@@ -78,6 +82,12 @@ public class RepoController {
     @GetMapping("/{owner}/{repo}/readme")
     public ReadmeSummary readme(@PathVariable String owner, @PathVariable String repo) {
         return repoService.readmeSummary(owner + "/" + repo);
+    }
+
+    @GetMapping("/{owner}/{repo}/history")
+    public RepoHistory history(@PathVariable String owner, @PathVariable String repo,
+                               @RequestParam(defaultValue = "30") String days) {
+        return snapshots.history(owner + "/" + repo, days);
     }
 
     @GetMapping("/{*fullName}")

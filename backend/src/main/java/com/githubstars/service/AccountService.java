@@ -6,6 +6,8 @@ import com.githubstars.entity.UsageDaily;
 import com.githubstars.entity.UserProfile;
 import com.githubstars.mapper.IdeaMapper;
 import com.githubstars.mapper.QuotaLedgerMapper;
+import com.githubstars.mapper.SkillBookmarkMapper;
+import com.githubstars.mapper.UserInterviewMapper;
 import com.githubstars.mapper.UsageDailyMapper;
 import com.githubstars.mapper.UserMapper;
 import com.githubstars.mapper.UserProfileMapper;
@@ -30,12 +32,17 @@ public class AccountService {
     private final FavoriteService favoriteService;
     private final ComparisonService comparisonService;
     private final ConversationService conversationService;
+    private final UserInterviewMapper interviews;
+    private final SkillBookmarkMapper skillBookmarks;
 
     public AccountService(UserMapper userMapper, UserProfileMapper userProfileMapper,
                           IdeaMapper ideaMapper, UsageDailyMapper usageDailyMapper,
                           QuotaLedgerMapper quotaLedgerMapper,
                           FavoriteService favoriteService, ComparisonService comparisonService,
-                          ConversationService conversationService, ApplicationEventPublisher events) {
+                          ConversationService conversationService, ApplicationEventPublisher events,
+                          UserInterviewMapper interviews, SkillBookmarkMapper skillBookmarks) {
+        this.interviews = interviews;
+        this.skillBookmarks = skillBookmarks;
         this.events = events;
         this.userMapper = userMapper;
         this.userProfileMapper = userProfileMapper;
@@ -56,6 +63,9 @@ public class AccountService {
         userProfileMapper.delete(new LambdaQueryWrapper<UserProfile>().eq(UserProfile::getUserId, userId));
         usageDailyMapper.delete(new LambdaQueryWrapper<UsageDaily>().eq(UsageDaily::getUserId, userId));
         quotaLedgerMapper.deleteByUser(userId);
+        interviews.deleteProgress(userId);
+        interviews.deleteState(userId);
+        skillBookmarks.deleteByUser(userId);
         // fk_identity_user ON DELETE CASCADE 同步清除所有登录渠道的绑定。
         userMapper.deleteById(userId);
         events.publishEvent(new AccountDeleted(userId));

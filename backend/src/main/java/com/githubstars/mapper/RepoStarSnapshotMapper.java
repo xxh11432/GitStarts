@@ -29,6 +29,13 @@ public interface RepoStarSnapshotMapper {
     List<RepoStarSnapshot> history(@Param("ids") List<Long> ids, @Param("week") LocalDate week,
                                    @Param("month") LocalDate month);
 
+    @Select("""
+            SELECT repo_id, snapshot_date, stars, forks, open_issues FROM repo_star_snapshots
+            WHERE repo_id = #{repoId} AND snapshot_date >= #{since}
+            ORDER BY snapshot_date ASC
+            """)
+    List<RepoStarSnapshot> series(@Param("repoId") long repoId, @Param("since") LocalDate since);
+
     @Delete("DELETE FROM repo_star_snapshots WHERE snapshot_date < #{cutoff} LIMIT 500")
     int prune(@Param("cutoff") LocalDate cutoff);
 }

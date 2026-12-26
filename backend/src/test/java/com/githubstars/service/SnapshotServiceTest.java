@@ -103,7 +103,7 @@ class SnapshotServiceTest {
     @Test void prunesInBatchesOnlyBeforeCutoff() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "test"), Repository.class);
         var snapshots = mock(RepoStarSnapshotMapper.class);
-        var cutoff = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(45);
+        var cutoff = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(89);
         when(snapshots.prune(cutoff)).thenReturn(500, 10);
         new SnapshotService(mock(RepositoryMapper.class), snapshots, null, null).capture();
         verify(snapshots, times(2)).prune(cutoff);

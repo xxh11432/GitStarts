@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.githubstars.collector.GithubClient;
+import com.githubstars.dto.RepoHistory;
+import com.githubstars.exception.RepoNotFoundException;
 import com.githubstars.entity.RepoStarSnapshot;
 import com.githubstars.entity.Repository;
 import com.githubstars.mapper.RepoStarSnapshotMapper;
@@ -26,8 +28,27 @@ public record SnapshotService(RepositoryMapper repositories, RepoStarSnapshotMap
     private static final Logger log = LoggerFactory.getLogger(SnapshotService.class);
     private static final String FIELDS = "stargazerCount forkCount issues(states:OPEN){totalCount} pushedAt isArchived";
 
+    private static final int HISTORY_DAYS = 90;
+    private static final ZoneId SNAPSHOT_ZONE = ZoneId.of("Asia/Shanghai");
+
+    public RepoHistory history(String fullName, String requestedDays) {
+        int days = switch (requestedDays) {
+            case "7" -> 7;
+            case "90" -> HISTORY_DAYS;
+            default -> 30;
+        };
+        Long id = repositories.idByFullName(fullName);
+        if (id == null) throw new RepoNotFoundException(fullName);
+        LocalDate today = LocalDate.now(SNAPSHOT_ZONE);
+        var points = snapshots.series(id, today.minusDays(days - 1L)).stream()
+                .filter(row -> !row.snapshotDate().isAfter(today))
+                .map(row -> new RepoHistory.Point(row.snapshotDate(), row.stars(), row.forks(), row.openIssues()))
+                .toList();
+        return new RepoHistory(fullName, days, points);
+    }
+
     public void capture() {
-        LocalDate date = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        LocalDate date = LocalDate.now(SNAPSHOT_ZONE);
         long after = 0;
         while (true) {
             var batch = repositories.selectList(new LambdaQueryWrapper<Repository>()
@@ -44,7 +65,7 @@ public record SnapshotService(RepositoryMapper repositories, RepoStarSnapshotMap
                 log.warn("Snapshot batch ending at {} failed", after, ex);
             }
         }
-        while (snapshots.prune(date.minusDays(45)) == 500) {
+        while (snapshots.prune(date.minusDays(HISTORY_DAYS - 1L)) == 500) {
             // Bound the transaction and row locks for each delete.
         }
     }

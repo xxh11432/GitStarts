@@ -14,6 +14,9 @@ import java.util.Map;
 @Mapper
 public interface RepositoryMapper extends BaseMapper<Repository> {
 
+    @Select("SELECT id FROM repositories WHERE full_name = #{fullName}")
+    Long idByFullName(@Param("fullName") String fullName);
+
     @Select("SELECT category AS name, COUNT(*) AS cnt FROM repositories " +
             "WHERE category IS NOT NULL AND category != '' AND (#{active} = 0 OR in_catalog = 1) " +
             "GROUP BY category ORDER BY cnt DESC, name")

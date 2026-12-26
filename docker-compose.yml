@@ -31,6 +31,7 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
       - ./deploy/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./deploy/v3-ecosystem/02_seed_interview_bank.sql:/docker-entrypoint-initdb.d/v3_interview.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 10s

@@ -62,6 +62,8 @@ public class SecurityConfig {
                         .requestMatchers("/health", "/error", "/repos/**", "/meta",
                                 "/auth/github/login", "/auth/github/callback", "/auth/csrf",
                                 "/oauth2/**", "/login/**", "/comparisons/share/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/interview/banks", "/interview/banks/**",
+                                "/interview/questions", "/interview/questions/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/email/send", "/auth/email/verify",
                                 "/auth/email/register", "/auth/github/start", "/auth/github/exchange",
                                 "/auth/github/register").permitAll()
