@@ -3,7 +3,7 @@ import { Clock, GitFork, Star } from 'lucide-react';
 
 import RepoBadges from '@/components/repo-badges';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { languageColor, repoDescription } from '@/lib/labels';
+import { formatStarDelta, languageColor, repoDescription } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
 
@@ -44,6 +44,7 @@ export default function RankRow({
   compact?: boolean;
   monthly?: boolean;
 }) {
+  const frontier = repo.poolType === 'frontier';
   const updated = formatDate(repo.pushedAt) ?? formatRelativeTime(repo.pushedAt);
 
   return (
@@ -116,6 +117,11 @@ export default function RankRow({
           )}
         >
           <RepoBadges repo={repo} monthly={monthly} />
+          {frontier ? (
+            <span className="font-mono tabular-nums">
+              {formatStarDelta(repo, !monthly) ?? (monthly ? '周增量待积累' : '月增量待积累')}
+            </span>
+          ) : null}
           {repo.language ? (
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -128,7 +134,7 @@ export default function RankRow({
           ) : null}
           <span className="inline-flex items-center gap-1">
             <Star className="size-3" aria-hidden />
-            {formatCount(repo.stars)}
+            {frontier ? repo.stars?.toLocaleString('zh-CN') : formatCount(repo.stars)}
           </span>
           {!compact ? (
             <span className="inline-flex items-center gap-1">
@@ -139,7 +145,7 @@ export default function RankRow({
           {updated ? (
             <span className="inline-flex items-center gap-1">
               <Clock className="size-3" aria-hidden />
-              {updated}
+              {frontier ? '推送于 ' : ''}{updated}
             </span>
           ) : null}
           {!compact && repo.license ? (

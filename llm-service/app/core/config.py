@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     qdrant_collection: str = "repo_chunks"
     # Enable only after switching to the collection with Catalog V2 payloads.
     catalog_filter_in_catalog: bool = False
-    catalog_summary_only_pools: str = "trending"
+    catalog_summary_only_pools: str = "trending,frontier"
     catalog_index_target_version: int | None = Field(default=None, ge=1)
     description_translate_enabled: bool = False
     description_translate_batch_size: int = Field(default=20, ge=1)

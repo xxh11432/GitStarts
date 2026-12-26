@@ -28,9 +28,10 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
             case "trending_monthly" -> 30;
             default -> 100;
         };
-        int fallback = board.equals("trending_monthly") || board.startsWith("learn_") ? 30 : 20;
+        boolean frontier = board.equals("frontier") || board.equals("frontier_growth");
+        int fallback = frontier || board.equals("trending_monthly") || board.startsWith("learn_") ? 30 : 20;
         int size = limit <= 0 || limit > 100 ? fallback : Math.min(max, limit);
-        Boolean visible = catalog.visibility(inCatalog);
+        Boolean visible = frontier ? Boolean.TRUE : catalog.visibility(inCatalog);
         String key = cache.catalogKey("rank:" + Arrays.asList(visible, board, language, topic, pool, track, size));
         return cache.get(key, new TypeReference<List<RepoResponse>>() {}).orElseGet(() -> {
             String scope = "total".equals(board) && catalog.activeVersion() >= 2 && !StringUtils.hasText(pool)
@@ -51,14 +52,15 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
             RankOverview overview = new RankOverview(catalog.activeVersion(), repositories.snapshotDate(active),
                     repositories.deltaMode(active), section("learn_agent", 6), section("learn_backend", 6),
                     section("learn_fullstack", 6), section("skill_hot", 10), section("trending_weekly", 10),
-                    section("trending_monthly", 10));
+                    section("trending_monthly", 10), section("frontier", 6));
             cache.set(key, overview, TTL);
             return overview;
         });
     }
 
     private List<RepoResponse> section(String board, int size) {
-        return compute(board, CatalogFilter.of(null, null).query(catalog.visibility(null)), size);
+        Boolean visible = board.equals("frontier") ? Boolean.TRUE : catalog.visibility(null);
+        return compute(board, CatalogFilter.of(null, null).query(visible), size);
     }
 
     private List<RepoResponse> compute(String board, LambdaQueryWrapper<Repository> query, int limit) {
@@ -86,6 +88,10 @@ public record RankService(RepositoryMapper repositories, RepoAssembler assembler
                 CatalogFilter.matchTrack(query, board.substring("learn_".length()));
                 query.orderByDesc(Repository::getLearnScore, Repository::getVelocityScore, Repository::getStars);
             }
+            case "frontier" -> query.eq(Repository::getPoolType, "frontier")
+                    .orderByDesc(Repository::getStars, Repository::getStarDelta7d, Repository::getPushedAt);
+            case "frontier_growth" -> query.eq(Repository::getPoolType, "frontier")
+                    .orderByDesc(Repository::getVelocityScore, Repository::getStarDelta7d, Repository::getStars);
             case "skill_hot" -> query.eq(Repository::getPoolType, "skill")
                     .orderByDesc(Repository::getVelocityScore, Repository::getStars);
             case "active" -> query.orderByDesc(Repository::getHeatScore, Repository::getStars);

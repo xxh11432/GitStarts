@@ -52,6 +52,17 @@ class RepoServiceTest {
                 .endsWith("ORDER BY " + column + " DESC,id DESC");
     }
 
+    @Test void frontierListFiltersActivePool() {
+        when(mapper.selectPage(any(), any())).thenReturn(new Page<Repository>());
+        service.listRepos(null, null, null, null, null, null, "stars", "desc", 1, 20,
+                CatalogFilter.of("frontier", null));
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Repository>> query =
+                ArgumentCaptor.captor();
+        verify(mapper).selectPage(any(), query.capture());
+        assertThat(query.getValue().getSqlSegment()).contains("in_catalog =", "pool_type =", "stars DESC");
+        assertThat(query.getValue().getParamNameValuePairs().values()).containsExactlyInAnyOrder(true, "frontier");
+    }
+
     @Test void detailAndFavoritesKeepHistoricalRows() throws Exception {
         var repo = new Repository();
         repo.setId(42L);

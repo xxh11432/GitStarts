@@ -154,6 +154,8 @@ export default function FilterBar({
             active={current.pool}
             onSelect={(value) => navigate({
               pool: option(POOLS, value) ?? 'all',
+              sort: value === 'frontier' ? 'stars' : current.sort,
+              order: value === 'frontier' ? 'desc' : current.order,
               skillKind: undefined,
               track: undefined,
               difficulty: undefined,

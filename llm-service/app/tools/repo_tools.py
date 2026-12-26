@@ -61,6 +61,8 @@ RankType = Literal[
     "skill_hot",
     "trending_weekly",
     "trending_monthly",
+    "frontier",
+    "frontier_growth",
 ]
 
 
@@ -219,6 +221,8 @@ class RepoToolExecutor:
             rank_type = "total"
         if rank_type == "skill_hot":
             arguments = {**arguments, "poolType": "skill"}
+        elif rank_type in ("frontier", "frontier_growth"):
+            arguments = {**arguments, "poolType": "frontier", "track": None}
         elif rank_type.startswith("learn_"):
             arguments = {**arguments, "poolType": "learnable", "track": rank_type[6:]}
         intent = detect_intent("", arguments)
@@ -477,7 +481,7 @@ class RepoToolExecutor:
 
 
 class _CatalogArgs(BaseModel):
-    poolType: Literal["learnable", "skill", "trending"] | None = None
+    poolType: Literal["learnable", "skill", "trending", "frontier"] | None = None
     track: Literal["agent", "backend", "fullstack"] | None = None
     difficulty: Literal["beginner", "intermediate", "advanced"] | None = None
     hasDockerCompose: bool | None = None
@@ -525,7 +529,8 @@ _TOOL_DEFINITIONS = {
     "search_repos": ("按关键词与硬条件检索开源项目。", _SearchReposArgs),
     "get_repo": ("按 fullName（owner/repo）获取仓库详情。", _GetRepoArgs),
     "get_rank": (
-        "获取排行榜，learn_* 为可学习赛道，skill_hot 为热门技能，trending_* 为周/月热榜。",
+        "获取排行榜，learn_* 为可学习赛道，skill_hot 为热门技能，trending_* 为周/月热榜，"
+        "frontier 为前沿高星，frontier_growth 为前沿增速。",
         _GetRankArgs,
     ),
 }

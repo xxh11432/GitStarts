@@ -180,3 +180,13 @@ SYNC_ENABLED=true CATALOG_SYNC_MODE=v2 docker compose up -d --no-deps --wait bac
 ```
 
 05 checks active batch age, composite uniqueness and c/cpp/csharp backfill. It removes only redundant associations and documents for offline V1 rows without favorites. Repository rows remain for direct links. Index removal uses a separate online DDL operation after commit. Reconcile language Java and topic java after removing the old index. Retire repo_chunks and the offline backup only by a separate reviewed operation after rollback is closed. Persist the approved service configuration in deployment management.
+
+## 前沿高星补录
+
+在本目录执行 `python -m collector.import_frontier out/frontier_100.zh.jsonl --dry-run`，
+将标准输出接入 MySQL 批处理客户端（禁用 `--force`）。仅使用会话临时表检查 100 条已人工审核的记录，
+包括名称冲突、复用 ID 数和新增数。确认后把参数改成 `--apply` 并使用同一管道。
+两批各 50 条在同一事务中完成，仅更新隐藏行或插入新行，任何已收录名称都会使检查失败。
+导入前逐条核对 GitHub 推送日期、源码、许可证、中文简介，排除清单、书籍、教程和推广。
+此工具用于一次性扩容。常规轮换仅处理原三池，前沿项目由每日快照更新 Star、推送时间和增量，
+积累 7 天和 30 天历史后显示实测变化。前沿索引仅写入 repo_summary。

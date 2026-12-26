@@ -5,6 +5,42 @@ const { createElement } = require('react');
 const load = require('./load-ts');
 
 const labels = load('lib/labels');
+const { readmeUrl } = load('lib/readme-url');
+
+test('README link always lands on GitHub and rejects traversal before URL normalization', () => {
+  const root = 'https://github.com/example/project';
+  const file = root + '/blob/main/README.md';
+  assert.equal(readmeUrl('example/project', file), file);
+  for (const source of [undefined, '', root, 'javascript:alert(1)', 'https://github.com.evil/a/b',
+    'https://user@github.com/example/project/a', root + '/%2E./a', root + '/foo/../a',
+    root + '/%252e%252e/a', root + '/foo%2f..', root + '/..\\a', 'https://github.com/another/repo']) {
+    assert.equal(readmeUrl('example/project', source), root + '#readme');
+  }
+  assert.equal(readmeUrl('example/project', root + '/'), root + '/#readme');
+});
+
+test('frontier supports both rankings and all four observation sorts', async (t) => {
+  assert.equal(labels.POOL_LABELS.frontier, '前沿高星');
+  for (const sort of ['stars', 'starDelta7d', 'starDelta30d', 'velocity']) {
+    const filters = readRepoFilters({ pool: 'frontier', sort, track: 'agent' }, true);
+    assert.equal(repoQuery(filters), '?pool=frontier&sort=' + sort);
+  }
+  t.mock.method(globalThis, 'fetch', async (url) => Response.json(Object.fromEntries(
+    new URL(url, 'https://example.invalid').searchParams,
+  )));
+  for (const type of ['frontier', 'frontier_growth']) {
+    assert.deepEqual(await fetchRank(type), { type, limit: '100' });
+  }
+});
+
+test('overview accepts an optional frontier list and rejects invalid values', async (t) => {
+  const body = { catalogVersion: 2, deltaMode: 'pending', learnAgent: [], learnBackend: [], learnFullstack: [],
+    hotSkills: [], trendingWeekly: [], trendingMonthly: [], frontier: [{ deltaSource: 'pending' }] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(body));
+  assert.deepEqual((await fetchRankOverview()).frontier, body.frontier);
+  body.frontier = {};
+  assert.equal(await fetchRankOverview(), null);
+});
 
 test('repository descriptions prefer trimmed Chinese and show distinct originals only', () => {
   for (const [description, descriptionZh, main, original] of [

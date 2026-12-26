@@ -150,7 +150,9 @@ public record CatalogRefreshService(RepositoryMapper repositories, GithubClient 
         }).thenComparingInt(Repository::getStars);
         current.sort(Comparator.comparing((Repository r) -> !expired(r, now)).thenComparing(quality));
         candidates.sort(quality.reversed());
-        long room = 3000 - repositories.selectCount(new LambdaQueryWrapper<Repository>().eq(Repository::getInCatalog, true));
+        // The separately reviewed frontier pool is maintained by daily snapshots only.
+        long room = 3000 - repositories.selectCount(new LambdaQueryWrapper<Repository>()
+                .eq(Repository::getInCatalog, true).in(Repository::getPoolType, "learnable", "skill", "trending"));
         int vacancies = Math.max(0, Math.min(target - current.size(), (int) room));
         int replaced = 0;
         int added = 0;
@@ -162,7 +164,8 @@ public record CatalogRefreshService(RepositoryMapper repositories, GithubClient 
             // Commit replacement and soft retirement together. No network calls under row locks.
             transactions.executeWithoutResult(tx -> {
                 if (old != null && repositories.update(null, new LambdaUpdateWrapper<Repository>()
-                        .eq(Repository::getId, old.getId()).eq(Repository::getInCatalog, true)
+                        .eq(Repository::getId, old.getId()).eq(Repository::getPoolType, pool)
+                        .eq(Repository::getInCatalog, true)
                         .set(Repository::getInCatalog, false).set(Repository::getExcludeReason, "refresh")) != 1) {
                     throw new IllegalStateException("Catalog changed during refresh");
                 }

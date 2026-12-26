@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { fetchFavoriteStatus, fetchMe, fetchRepo, fetchRepoSummary, fetchSimilarRepos } from '@/lib/api';
 import { originalDescription, platformLabel, POOL_LABELS, repoDescription, TRACK_LABELS } from '@/lib/labels';
+import { readmeUrl } from '@/lib/readme-url';
 import type { ReadmeSummary, Repo } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -140,12 +141,12 @@ export default async function RepoDetailPage({ params }: PageProps) {
                 Brief / README 摘要
               </h2>
               <a
-                href={readme?.sourceUrl ?? `https://github.com/${repo.fullName}#readme`}
+                href={readmeUrl(repo.fullName, readme?.sourceUrl)}
                 target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-primary hover:underline"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
               >
-                查看原文
+                查看原文 README
                 <ArrowUpRight className="size-3" aria-hidden />
               </a>
             </div>
