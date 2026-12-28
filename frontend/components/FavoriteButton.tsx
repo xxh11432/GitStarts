@@ -52,12 +52,15 @@ export default function FavoriteButton({
     <div className="flex flex-col items-start gap-1">
       <Button
         type="button"
-        variant={favorited ? 'secondary' : 'outline'}
+        variant="outline"
         size="sm"
         onClick={toggle}
         disabled={busy}
         aria-pressed={favorited}
-        className="rounded-lg"
+        className={cn(
+          'h-[32px] rounded-lg px-3.5 text-[13px]',
+          favorited ? 'btn-active-gold' : 'border-hairline bg-card text-foreground hover:border-hairline-strong hover:bg-secondary',
+        )}
       >
         <Bookmark
           className={cn('size-3.5', favorited && 'fill-current')}

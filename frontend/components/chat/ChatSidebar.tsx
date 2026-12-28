@@ -1,10 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { MessageSquare, Plus, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { ConversationSummary } from '@/lib/types';
 
@@ -25,52 +24,62 @@ function groupByDate(items: ConversationSummary[]) {
   return buckets.filter((bucket) => bucket.items.length > 0);
 }
 
-/** DeepSeek 式会话侧栏：新对话、按日期分组的会话、底部账号入口。 */
+function formatShortTime(value?: string): string {
+  if (!value) return '';
+  return value.slice(5, 16).replace('T', ' ');
+}
+
 export default function ChatSidebar({
   conversations,
   activeId,
   user,
+  remaining,
+  limit,
   onNewChat,
   onClose,
 }: {
   conversations: ConversationSummary[];
   activeId?: number | null;
   user: { nickname: string; avatarUrl?: string };
+  remaining: number | null;
+  limit: number | null;
   onNewChat: () => void;
   onClose?: () => void;
 }) {
   const groups = groupByDate(conversations);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-muted/40">
-      <div className="flex items-center gap-1.5 px-3 pb-1 pt-3">
+    <div className="flex h-full min-h-0 flex-col bg-card/70 p-3.5">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={onNewChat}
-          className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-[13px] font-medium text-foreground shadow-sm transition-colors hover:border-primary/40"
+          className="btn-obsidian inline-flex h-9 flex-1 items-center justify-center rounded-full text-[13px] font-medium"
         >
-          <Plus className="size-3.5" aria-hidden />
-          新对话
+          + 新建对话
         </button>
         {onClose ? (
-          <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="关闭会话列表">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭会话列表"
+            className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
             <X className="size-4" aria-hidden />
-          </Button>
+          </button>
         ) : null}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 pb-4" aria-label="会话历史">
+      <nav className="mt-3 flex-1 overflow-y-auto pr-1 [scrollbar-width:thin]" aria-label="会话历史">
         {groups.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-            还没有会话，先问一句。
+          <p className="px-2 py-8 text-center text-[12.5px] leading-relaxed text-ink-3">
+            还没有历史会话，先问一句。
           </p>
         ) : (
           groups.map((group) => (
-            <div key={group.label} className="mt-3">
-              <p className="px-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                {group.label}
-              </p>
-              <ul className="mt-1 flex flex-col gap-0.5">
+            <div key={group.label} className="mb-3">
+              <p className="px-2 pb-1 text-[11.5px] font-medium text-ink-3">{group.label}</p>
+              <ul className="flex flex-col gap-0.5">
                 {group.items.map((item) => {
                   const active = item.id === activeId;
                   return (
@@ -80,14 +89,18 @@ export default function ChatSidebar({
                         onClick={onClose}
                         aria-current={active ? 'page' : undefined}
                         className={cn(
-                          'flex items-center gap-2 rounded-lg border px-2 py-2 text-[13px] transition-colors',
+                          'block rounded-lg px-2.5 py-2 text-[13px] transition-colors',
                           active
-                            ? 'border-border bg-card text-foreground'
-                            : 'border-transparent text-muted-foreground hover:bg-card/70 hover:text-foreground',
+                            ? 'bg-card font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
+                            : 'text-muted-foreground hover:bg-secondary hover:text-foreground',
                         )}
                       >
-                        <MessageSquare className="size-3.5 shrink-0 opacity-60" aria-hidden />
-                        <span className="truncate">{item.title || `会话 #${item.id}`}</span>
+                        <div className="truncate">{item.title || `会话 #${item.id}`}</div>
+                        {item.updatedAt ? (
+                          <div className="mt-0.5 font-mono text-[11px] font-normal text-ink-3">
+                            {formatShortTime(item.updatedAt)}
+                          </div>
+                        ) : null}
                       </Link>
                     </li>
                   );
@@ -98,23 +111,27 @@ export default function ChatSidebar({
         )}
       </nav>
 
-      <div className="border-t border-border p-2">
+      <div className="flex flex-col gap-2.5 border-t border-hairline pt-3">
+        {remaining !== null && limit !== null ? (
+          <div className="px-1 text-[12px] text-ink-3">
+            今日对话剩余{' '}
+            <strong className="font-mono font-medium tabular-nums text-foreground">
+              {remaining} / {limit}
+            </strong>{' '}
+            次
+          </div>
+        ) : null}
         <Link
           href="/me"
-          className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-card"
+          className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-secondary"
         >
-          <Avatar className="size-7 rounded-md">
+          <Avatar className="size-7 rounded-full border border-hairline">
             {user.avatarUrl ? <AvatarImage src={user.avatarUrl} alt="" /> : null}
-            <AvatarFallback className="rounded-md bg-primary text-[11px] text-primary-foreground">
+            <AvatarFallback className="btn-obsidian text-[11px] font-medium">
               {user.nickname.slice(0, 1)}
             </AvatarFallback>
           </Avatar>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-foreground">{user.nickname}</p>
-            <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-              Signed in
-            </p>
-          </div>
+          <span className="truncate text-[13px] font-medium text-foreground">{user.nickname}</span>
         </Link>
       </div>
     </div>

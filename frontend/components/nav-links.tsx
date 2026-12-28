@@ -6,19 +6,19 @@ import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
 const ITEMS = [
-  { href: '/', label: '首页', index: '00' },
-  { href: '/chat', label: 'AI 对话', index: '01' },
-  { href: '/repos', label: '仓库', index: '02' },
-  { href: '/rank', label: '排行榜', index: '03' },
-  { href: '/match', label: '语义匹配', index: '04' },
-  { href: '/compare', label: '深度对比', index: '05' },
+  { href: '/', label: '首页' },
+  { href: '/repos', label: '仓库' },
+  { href: '/rank', label: '榜单' },
+  { href: '/match', label: '语义匹配' },
+  { href: '/compare', label: '深度对比' },
+  { href: '/chat', label: 'AI 对话' },
 ];
 
 export default function NavLinks() {
   const pathname = usePathname();
 
   return (
-    <>
+    <div className="flex items-center gap-0.5 rounded-full border border-hairline bg-secondary/75 p-[3px]">
       {ITEMS.map((item) => {
         const active =
           pathname === item.href ||
@@ -29,17 +29,16 @@ export default function NavLinks() {
             href={item.href}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'inline-flex items-center gap-2 px-2.5 py-1.5 text-[13px] transition-colors',
+              'whitespace-nowrap rounded-full px-3 py-[5px] text-[13px] font-medium transition-all',
               active
-                ? 'bg-foreground text-background'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                ? 'bg-card text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            <span className="font-mono text-[10px] opacity-60">{item.index}</span>
             {item.label}
           </Link>
         );
       })}
-    </>
+    </div>
   );
 }

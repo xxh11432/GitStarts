@@ -1,8 +1,6 @@
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-
 export default function Pagination({
   page,
   totalPages,
@@ -16,29 +14,34 @@ export default function Pagination({
     return null;
   }
   return (
-    <nav className="flex items-center justify-between gap-3 border-t border-border pt-4 text-sm" aria-label="分页">
+    <nav
+      className="flex items-center justify-between gap-3 border-t border-hairline pt-4 text-[13px]"
+      aria-label="分页"
+    >
       {page > 1 ? (
-        <Button asChild variant="outline" size="sm" className="rounded-lg">
-          <Link href={`${base}?page=${page - 1}`}>
-            <ArrowLeft className="size-3.5" data-icon="inline-start" />
-            上一页
-          </Link>
-        </Button>
+        <Link
+          href={`${base}?page=${page - 1}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden />
+          上一页
+        </Link>
       ) : (
-        <span className="text-[10px] text-muted-foreground">已是第一页</span>
+        <span className="text-[12.5px] text-ink-3">已是第一页</span>
       )}
-      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-        Page {page} / {totalPages}
+      <span className="font-mono text-[12px] tabular-nums text-ink-3">
+        第 {page} / {totalPages} 页
       </span>
       {page < totalPages ? (
-        <Button asChild variant="outline" size="sm" className="rounded-lg">
-          <Link href={`${base}?page=${page + 1}`}>
-            下一页
-            <ArrowRight className="size-3.5" data-icon="inline-end" />
-          </Link>
-        </Button>
+        <Link
+          href={`${base}?page=${page + 1}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary"
+        >
+          下一页
+          <ArrowRight className="size-3.5" aria-hidden />
+        </Link>
       ) : (
-        <span className="text-[10px] text-muted-foreground">已到最后一页</span>
+        <span className="text-[12.5px] text-ink-3">已到最后一页</span>
       )}
     </nav>
   );

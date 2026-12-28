@@ -88,13 +88,13 @@ export default function IdentityBindings() {
   });
 
   return (
-    <section id="identities" className="scroll-mt-20 rounded-xl border border-border bg-card p-5">
+    <section id="identities" className="surface-card scroll-mt-20 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-base font-semibold">账号设置 · 绑定登录方式</h2>
+        <h2 className="text-[14px] font-semibold text-foreground">绑定登录方式</h2>
         <Button variant="ghost" size="sm" disabled={busy}
           onClick={() => { cancel(); void execute(refresh); }}>刷新状态</Button>
       </div>
-      <p className="mb-4 mt-1 text-xs leading-relaxed text-muted-foreground">
+      <p className="mb-4 mt-1 text-[12.5px] leading-relaxed text-ink-3">
         绑定后，App 将使用本账号的收藏、历史和额度。请只绑定你本人控制的邮箱。
       </p>
       {!status && busy && <p role="status" className="text-sm">正在读取绑定状态…</p>}
@@ -109,13 +109,13 @@ export default function IdentityBindings() {
         </div>
       )}
       {status && !status.recent && (
-        <p className="mt-2 text-sm">
+        <p className="mt-2 text-[13px]">
           为保护账号，绑定前请先
-          <a href={loginHref('/me#identities')} className="font-medium text-primary underline">重新验证 GitHub 身份</a>。
+          <a href={loginHref('/me#identities')} className="font-medium text-gold underline underline-offset-4">重新验证 GitHub 身份</a>。
         </p>
       )}
       {status?.recent && editing && (
-        <div className="mt-2 flex max-w-lg flex-col gap-3 rounded-lg border border-border bg-background p-4">
+        <div className="mt-2 flex max-w-lg flex-col gap-3 rounded-lg border border-hairline bg-background p-4">
           <label htmlFor="bind-email" className="text-sm font-medium">邮箱地址</label>
           <div className="flex gap-2">
             <Input id="bind-email" type="email" autoComplete="off" placeholder="输入邮箱地址"

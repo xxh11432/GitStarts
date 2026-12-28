@@ -1,21 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { Check, Download, TriangleAlert } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
 
-import ConfidenceMeter, { EvidenceLink } from '@/components/confidence-meter';
-import VerdictStamp from '@/components/verdict-stamp';
+import RepoIdent from '@/components/repo-ident';
+import RepoLogo from '@/components/repo-logo';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { comparisonMarkdown, type CompareCell, type CompareResultView } from '@/lib/compare';
+
+const EvidenceDrawer = dynamic(() => import('./EvidenceDrawer'), { ssr: false });
 
 function confidenceLabel(value: number): string {
   return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
@@ -27,9 +22,37 @@ function cellKey(dimensionKey: string, repoKey: string): string {
 
 export default function CompareMatrix({ result }: { result: CompareResultView }) {
   const [active, setActive] = useState<CompareCell | null>(null);
-  const repoKeys = result.repos.map((repo) => repo.fullName);
-  const cells = new Map<string, CompareCell>();
-  result.cells.forEach((cell) => cells.set(cellKey(cell.dimensionKey, cell.repoKey), cell));
+  const [drawerLoaded, setDrawerLoaded] = useState(false);
+  const [diffOnly, setDiffOnly] = useState(false);
+
+  const repoKeys = useMemo(
+    () => result.repos.map((repo) => repo.fullName),
+    [result.repos],
+  );
+  const recommendedSet = useMemo(
+    () => new Set(result.verdict.recommended),
+    [result.verdict.recommended],
+  );
+  const cellMap = useMemo(() => {
+    const map = new Map<string, CompareCell>();
+    for (const cell of result.cells) {
+      map.set(cellKey(cell.dimensionKey, cell.repoKey), cell);
+    }
+    return map;
+  }, [result.cells]);
+
+  const dimLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const dim of result.dimensions) {
+      map.set(dim.key, dim.label);
+    }
+    return map;
+  }, [result.dimensions]);
+
+  const openDrawer = (cell: CompareCell) => {
+    setDrawerLoaded(true);
+    setActive(cell);
+  };
 
   const download = () => {
     const blob = new Blob([comparisonMarkdown(result)], { type: 'text/markdown;charset=utf-8' });
@@ -43,77 +66,96 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
 
   return (
     <section className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
-            Decision matrix
-          </p>
-          <h2 className="mt-1 text-section font-semibold text-foreground">对比矩阵</h2>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            {result.repos.length} 个仓库 · {result.dimensions.length} 个维度 · 每格证据可回溯
-            {result.cached ? ' · 命中缓存' : ''}
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-[12.5px] text-ink-3">
+          {result.repos.length} 个仓库 · {result.dimensions.length} 个固定维度
+          {result.cached ? ' · 命中 7 天结果缓存' : ''}
+          {' · '}点击「证据」打开右侧原文抽屉
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={download} className="rounded-lg">
-          <Download className="size-3.5" data-icon="inline-start" />
-          导出 Markdown
-        </Button>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
+            <input
+              type="checkbox"
+              checked={diffOnly}
+              onChange={(event) => setDiffOnly(event.target.checked)}
+              className="size-3.5 rounded accent-foreground"
+            />
+            仅看存在差异的维度
+          </label>
+          <button
+            type="button"
+            onClick={download}
+            className="inline-flex h-[30px] items-center gap-1.5 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary"
+          >
+            <Download className="size-3.5" aria-hidden />
+            导出 Markdown
+          </button>
+        </div>
       </div>
 
       {result.degraded ? (
-        <Alert className="rounded-lg border-info/40 bg-info/5 px-4 py-3 text-info">
-          <AlertDescription className="text-xs text-info">
+        <Alert className="rounded-xl border-hairline bg-secondary text-foreground">
+          <AlertDescription className="text-[12.5px] text-muted-foreground">
             本次对比有部分仓库或维度降级为「信息不足」，建议打开原文人工确认。
           </AlertDescription>
         </Alert>
       ) : null}
 
-      <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground md:hidden">
-        横向滑动查看全部仓库 →
-      </p>
+      <p className="text-[12px] text-ink-3 md:hidden">横向滑动查看全部仓库 →</p>
 
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[820px] border-collapse text-left">
+      <div className="surface-card overflow-x-auto">
+        <table className="w-full min-w-[840px] border-collapse text-left">
           <caption className="sr-only">
-            {result.repos.length} 个仓库在 {result.dimensions.length} 个维度上的对比矩阵，逐格列出结论、置信度与证据入口
+            {result.repos.length} 个仓库在 {result.dimensions.length} 个维度上的逐格证据对比矩阵
           </caption>
           <thead>
-            <tr className="border-b border-border bg-muted">
+            <tr className="border-b border-hairline-strong bg-secondary/50">
               <th
                 scope="col"
-                className="sticky left-0 top-0 z-30 w-40 border-r border-border bg-muted px-4 py-3 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground"
+                className="sticky left-0 top-0 z-30 w-[152px] bg-secondary/90 px-5 py-4 text-[12.5px] font-medium text-ink-3 backdrop-blur-sm"
               >
-                维度
+                评估维度
               </th>
               {result.repos.map((repo) => {
-                const recommended = result.verdict.recommended.includes(repo.fullName);
+                const recommended = recommendedSet.has(repo.fullName);
                 return (
                   <th
                     key={repo.fullName}
                     scope="col"
-                    className="sticky top-0 z-20 min-w-[210px] border-r border-border bg-muted px-4 py-3 align-top last:border-r-0"
+                    className="sticky top-0 z-20 min-w-[235px] px-5 py-4 align-top"
                   >
-                    <p className="break-words font-mono text-[12px] font-medium text-foreground">
-                      {repo.fullName}
-                    </p>
-                    <p className="mt-1 font-mono text-[10px] text-muted-foreground">
-                      {[repo.language, repo.license].filter(Boolean).join(' · ') || '元数据不足'}
-                    </p>
-                    {recommended ? (
-                      <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/5 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-primary">
-                        <Check className="size-2.5" aria-hidden />
-                        推荐
-                      </span>
-                    ) : null}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <RepoLogo owner={repo.owner} size="sm" />
+                        <div className="min-w-0">
+                          <RepoIdent fullName={repo.fullName} size="md" />
+                          <div className="mt-0.5 font-mono text-[11.5px] font-normal text-ink-3">
+                            {[
+                              repo.language,
+                              repo.license,
+                              repo.stars ? `${(repo.stars / 1000).toFixed(1)}k ★` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || '元数据待补充'}
+                          </div>
+                        </div>
+                      </div>
+                      {recommended ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 pt-0.5 text-[11.5px] font-medium text-success whitespace-nowrap">
+                          <span className="size-1.5 rounded-full bg-success" aria-hidden />
+                          推荐
+                        </span>
+                      ) : null}
+                    </div>
                   </th>
                 );
               })}
             </tr>
           </thead>
           <tbody>
-            {result.dimensions.map((dimension, dimensionIndex) => {
+            {result.dimensions.map((dimension) => {
               const rowCells = repoKeys.map((repoKey) =>
-                cells.get(cellKey(dimension.key, repoKey)),
+                cellMap.get(cellKey(dimension.key, repoKey)),
               );
               const values = new Set(
                 rowCells
@@ -121,32 +163,30 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                   .filter((value): value is string => Boolean(value) && value !== '信息不足'),
               );
               const hasDiff = values.size > 1;
+              if (diffOnly && !hasDiff) {
+                return null;
+              }
               return (
                 <tr
                   key={dimension.key}
                   className={cn(
-                    'border-b border-border last:border-b-0',
-                    hasDiff && 'bg-highlight/[0.06]',
+                    'border-b border-hairline last:border-b-0',
+                    hasDiff && 'compare-row-diff',
                   )}
                 >
                   <th
                     scope="row"
-                    className={cn(
-                      'sticky left-0 z-10 border-r border-border bg-card px-4 py-4 align-top',
-                      hasDiff && 'border-l-2 border-l-highlight',
-                    )}
+                    className="sticky left-0 z-10 w-[152px] bg-card px-5 py-[18px] align-top"
                   >
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-mono text-[9px] text-muted-foreground">
-                        {String(dimensionIndex + 1).padStart(2, '0')}
-                      </span>
-                      <span className="text-sm font-medium text-foreground">{dimension.label}</span>
-                    </div>
-                    {hasDiff ? (
-                      <span className="mt-2 inline-block rounded-full border border-primary/30 bg-primary/5 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-primary">
-                        差异
-                      </span>
-                    ) : null}
+                    <div className="text-[13px] font-semibold text-foreground">{dimension.label}</div>
+                    <span
+                      className={cn(
+                        'mt-1 inline-block text-[11.5px] font-medium',
+                        hasDiff ? 'text-gold' : 'text-ink-4',
+                      )}
+                    >
+                      {hasDiff ? '存在差异' : '基本一致'}
+                    </span>
                   </th>
                   {rowCells.map((cell, index) => {
                     const repoKey = repoKeys[index];
@@ -154,7 +194,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                       return (
                         <td
                           key={repoKey}
-                          className="border-r border-border px-4 py-4 align-top text-[11px] text-muted-foreground last:border-r-0"
+                          className="px-5 py-[18px] align-top text-[13px] italic text-ink-3"
                         >
                           信息不足
                         </td>
@@ -162,35 +202,29 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                     }
                     const insufficient = cell.value === '信息不足';
                     return (
-                      <td
-                        key={repoKey}
-                        className={cn(
-                          'border-r border-border px-4 py-4 align-top last:border-r-0',
-                          hasDiff && !insufficient && 'bg-highlight/[0.08]',
-                        )}
-                      >
+                      <td key={repoKey} className="px-5 py-[18px] align-top">
                         <p
                           className={cn(
-                            'whitespace-pre-wrap text-[13px] leading-relaxed',
-                            insufficient ? 'text-muted-foreground' : 'text-foreground',
+                            'whitespace-pre-wrap text-[13.5px] leading-[1.7]',
+                            insufficient ? 'italic text-ink-3' : 'text-foreground',
                           )}
                         >
                           {cell.value}
                         </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <ConfidenceMeter value={cell.confidence} />
-                          <span className="font-mono text-[9px] tabular-nums text-muted-foreground">
-                            {confidenceLabel(cell.confidence)}
+                        <div className="mt-3 flex items-center justify-between gap-2 text-[11.5px] text-ink-3">
+                          <span className="font-mono tabular-nums">
+                            置信度 {confidenceLabel(cell.confidence)}
                           </span>
                           {cell.evidence.length > 0 ? (
-                            <EvidenceLink
-                              count={cell.evidence.length}
-                              onClick={() => setActive(cell)}
-                            />
+                            <button
+                              type="button"
+                              onClick={() => openDrawer(cell)}
+                              className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-foreground hover:text-background"
+                            >
+                              证据 ({cell.evidence.length}) ↗
+                            </button>
                           ) : (
-                            <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted-foreground">
-                              无证据
-                            </span>
+                            <span>无引用片段</span>
                           )}
                         </div>
                       </td>
@@ -203,125 +237,75 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
         </table>
       </div>
 
-      <VerdictCard result={result} />
-
-      <Sheet open={Boolean(active)} onOpenChange={(open) => !open && setActive(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
-          {active ? (
-            <>
-              <SheetHeader className="text-left">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
-                  Exhibit / {active.dimensionKey}
-                </p>
-                <SheetTitle className="break-words font-mono text-base">{active.repoKey}</SheetTitle>
-                <SheetDescription className="font-mono text-[10px] uppercase tracking-[0.1em]">
-                  置信度 {confidenceLabel(active.confidence)} · {active.evidence.length} 条证据
-                </SheetDescription>
-              </SheetHeader>
-              <div className="mt-4 flex flex-col gap-4">
-                <p className="whitespace-pre-wrap rounded-lg border border-border bg-muted px-3 py-2 text-sm leading-relaxed text-foreground">
-                  {active.value}
-                </p>
-                {active.evidence.map((item, index) => (
-                  <article key={`${item.section}-${index}`} className="rounded-lg border border-border bg-card p-3">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-                      <span className="text-foreground">
-                        E{String(index + 1).padStart(2, '0')} · § {item.section}
-                      </span>
-                      <span className="rounded-full border border-border px-1.5 py-0.5">
-                        {item.chunkType === 'manifest' ? 'manifest' : 'README'}
-                      </span>
-                    </div>
-                    <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-muted-foreground">
-                      {item.snippet}
-                    </p>
-                    {item.sourceUrl ? (
-                      <a
-                        href={item.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-block font-mono text-[10px] uppercase tracking-[0.1em] text-primary hover:underline"
-                      >
-                        查看原文 ↗
-                      </a>
-                    ) : null}
-                  </article>
-                ))}
-                {active.evidence.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    该维度没有找到可引用的 README / manifest 片段，结论已标注为「信息不足」。
-                  </p>
-                ) : null}
-              </div>
-            </>
-          ) : null}
-        </SheetContent>
-      </Sheet>
-    </section>
-  );
-}
-
-function VerdictCard({ result }: { result: CompareResultView }) {
-  const { verdict } = result;
-  return (
-    <section className="overflow-hidden rounded-xl border-2 border-primary/30 bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
-          Verdict / 结论建议
-        </span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-          Evidence-based
-        </span>
-      </div>
-      <div className="flex flex-col gap-4 p-5">
-        <div className="flex flex-wrap items-center gap-2">
-          {verdict.recommended.length > 0 ? (
-            verdict.recommended.map((repoKey) => (
-              <VerdictStamp key={repoKey} label={`推荐 ${repoKey}`} />
-            ))
-          ) : (
-            <span className="text-sm text-muted-foreground">证据不足，暂不推荐</span>
-          )}
+      {/* 高对比深曜石选型建议卡 */}
+      <section aria-label="选型结论建议" className="verdict-surface p-6 sm:px-7 sm:py-[26px]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-serif text-[21px] font-semibold">选型建议</h2>
+            {result.verdict.recommended.length > 0 ? (
+              result.verdict.recommended.map((repoKey, i) => (
+                <span
+                  key={repoKey}
+                  className={
+                    i === 0
+                      ? 'inline-flex items-center rounded-full border border-[#e5b55c]/35 bg-[#e5b55c]/15 px-3 py-1 font-mono text-[12px] text-[#f2c977]'
+                      : 'inline-flex items-center rounded-full bg-white/[0.08] px-3 py-1 font-mono text-[12px] text-[#d4d4dc]'
+                  }
+                >
+                  {i === 0 ? `优先 ${repoKey}` : `备选 ${repoKey}`}
+                </span>
+              ))
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-white/[0.08] px-3 py-1 text-[12.5px] text-[#d4d4dc]">
+                证据不足，暂不推荐
+              </span>
+            )}
+          </div>
+          <span className="text-[12px] text-[var(--verdict-ink-2)]">
+            仅基于已采集 README 与 Manifest 证据
+          </span>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2">
-          {verdict.reasons.length > 0 ? (
-            <div>
-              <h3 className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                Reasons / 理由
-              </h3>
-              <ul className="mt-2 flex flex-col gap-1.5 text-[12px] leading-relaxed text-foreground">
-                {verdict.reasons.map((reason) => (
-                  <li key={reason} className="flex gap-2">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
-                    <span>{reason}</span>
-                  </li>
+        <div className="mt-[18px] grid gap-7 border-t border-[var(--verdict-border)] pt-[18px] md:grid-cols-2">
+          <div>
+            <h3 className="mb-2.5 text-[13px] font-medium text-[var(--verdict-ink)]">推荐依据</h3>
+            {result.verdict.reasons.length > 0 ? (
+              <ul className="flex flex-col gap-2 text-[13.5px] leading-[1.7] text-[var(--verdict-ink-2)]">
+                {result.verdict.reasons.map((reason) => (
+                  <li key={reason}>· {reason}</li>
                 ))}
               </ul>
-            </div>
-          ) : null}
+            ) : (
+              <p className="text-[13px] text-[var(--verdict-ink-2)]">当前证据不足以形成明确推荐理由。</p>
+            )}
+          </div>
 
-          {verdict.caveats.length > 0 ? (
-            <div>
-              <h3 className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                Caveats / 风险与待确认
-              </h3>
-              <ul className="mt-2 flex flex-col gap-1.5 text-[12px] leading-relaxed text-muted-foreground">
-                {verdict.caveats.map((caveat) => (
-                  <li key={caveat} className="flex gap-2">
-                    <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden />
-                    <span>{caveat}</span>
-                  </li>
+          <div>
+            <h3 className="mb-2.5 text-[13px] font-medium text-[var(--verdict-ink)]">
+              上线前仍需人工核实
+            </h3>
+            {result.verdict.caveats.length > 0 ? (
+              <ul className="flex flex-col gap-2 text-[13.5px] leading-[1.7] text-[var(--verdict-ink-2)]">
+                {result.verdict.caveats.map((caveat) => (
+                  <li key={caveat}>· {caveat}</li>
                 ))}
               </ul>
-            </div>
-          ) : null}
+            ) : (
+              <p className="text-[13px] text-[var(--verdict-ink-2)]">
+                请结合仓库根目录 LICENSE 与实际部署环境进行最终复核。
+              </p>
+            )}
+          </div>
         </div>
+      </section>
 
-        <p className="border-t border-border pt-3 text-[10px] leading-relaxed text-muted-foreground">
-          结论只基于仓库 README / manifest 证据；许可证、部署方式与功能边界请以原文为准。
-        </p>
-      </div>
+      {drawerLoaded ? (
+        <EvidenceDrawer
+          cell={active}
+          dimensionLabel={active ? dimLabelMap.get(active.dimensionKey) ?? active.dimensionKey : ''}
+          onClose={() => setActive(null)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { repoQuery, type ListParams } from './repo-query';
 import type { CompareResultView, ComparisonDetail, ComparisonSummary } from './compare';
@@ -16,6 +17,7 @@ import type {
   ReadmeSummary,
   Recommendation,
   Repo,
+  RepoHistory,
 } from './types';
 
 // 服务端渲染必须使用绝对地址；本地开发默认后端在 127.0.0.1:8080（Docker 内由 API_INTERNAL_URL 覆盖）
@@ -77,9 +79,9 @@ export async function fetchRank(
   return getJson(`${API_BASE}/repos/rank?${qs.toString()}`);
 }
 
-export async function fetchMeta(): Promise<MetaResponse> {
+export const fetchMeta = cache(async (): Promise<MetaResponse> => {
   return getJson(`${API_BASE}/meta`);
-}
+});
 
 export async function fetchRepo(fullName: string): Promise<Repo> {
   return getJson(`${API_BASE}/repos/${fullName}`);
@@ -87,6 +89,18 @@ export async function fetchRepo(fullName: string): Promise<Repo> {
 
 export async function fetchRepoSummary(fullName: string): Promise<ReadmeSummary> {
   return getJson(`${API_BASE}/repos/${fullName}/readme`);
+}
+
+export async function fetchRepoHistory(
+  fullName: string,
+  days: 7 | 30 | 90 = 30,
+): Promise<RepoHistory | null> {
+  try {
+    const data = await getJson<RepoHistory>(`${API_BASE}/repos/${fullName}/history?days=${days}`);
+    return Array.isArray(data?.points) ? data : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchSimilarRepos(fullName: string, limit = 6): Promise<Repo[]> {
@@ -199,7 +213,7 @@ export async function fetchConversation(id: string | number): Promise<Conversati
  * 服务端读取当前登录用户：把浏览器会话 Cookie 透传给 backend。
  * 未登录或后端不可用时返回 null，页面按匿名处理。
  */
-export async function fetchMe(): Promise<Me | null> {
+export const fetchMe = cache(async (): Promise<Me | null> => {
   const cookieHeader = (await cookies()).toString();
   if (!cookieHeader) {
     return null;
@@ -216,4 +230,4 @@ export async function fetchMe(): Promise<Me | null> {
   } catch {
     return null;
   }
-}
+});

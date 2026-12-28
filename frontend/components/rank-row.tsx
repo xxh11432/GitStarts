@@ -1,37 +1,12 @@
-import Link from 'next/link';
-import { Clock, GitFork, Star } from 'lucide-react';
-
+import CompareAddButton from '@/components/compare/CompareAddButton';
 import RepoBadges from '@/components/repo-badges';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import RepoIdent from '@/components/repo-ident';
+import RepoLogo from '@/components/repo-logo';
 import { formatStarDelta, languageColor, repoDescription } from '@/lib/labels';
 import type { Repo } from '@/lib/types';
-import { cn, formatRelativeTime } from '@/lib/utils';
-
-function formatCount(value?: number): string {
-  if (!value) {
-    return '0';
-  }
-  return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
-}
-
-function formatDate(value?: string): string | null {
-  if (!value) {
-    return null;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('.');
-}
 
 /**
- * 排行榜条目：头像 + owner/name + 描述 + 语言/Star/Fork/更新时间，
- * compact 用于首页榜单速览，full 用于排行榜整页。
+ * 排行榜账本表行：桌面端对齐无竖线表格，移动端优雅换行。
  */
 export default function RankRow({
   repo,
@@ -44,115 +19,97 @@ export default function RankRow({
   compact?: boolean;
   monthly?: boolean;
 }) {
-  const frontier = repo.poolType === 'frontier';
-  const updated = formatDate(repo.pushedAt) ?? formatRelativeTime(repo.pushedAt);
+  const delta = formatStarDelta(repo, monthly);
+  const rankLabel = rank < 10 ? `0${rank}` : String(rank);
+
+  if (compact) {
+    return (
+      <div className="content-auto-row flex items-start gap-3 border-b border-hairline px-3 py-2.5 last:border-b-0 transition-colors hover:bg-secondary/50">
+        <span
+          className={
+            rank === 1
+              ? 'w-5 shrink-0 pt-0.5 font-serif text-[16px] italic text-gold'
+              : 'w-5 shrink-0 pt-0.5 font-serif text-[16px] italic text-ink-3'
+          }
+        >
+          {rankLabel}
+        </span>
+        <RepoLogo owner={repo.owner} size="sm" />
+        <div className="min-w-0 flex-1">
+          <RepoIdent fullName={repo.fullName} size="sm" />
+          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+            {repoDescription(repo) || '暂无描述'}
+          </p>
+        </div>
+        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-ink-3">
+          {repo.stars >= 1000 ? `${(repo.stars / 1000).toFixed(1)}k` : repo.stars} ★
+        </span>
+      </div>
+    );
+  }
 
   return (
-    <Link
-      href={`/repos/${repo.fullName}`}
-      className={cn(
-        'group flex items-start gap-3 border-b border-border transition-colors last:border-b-0 hover:bg-muted/60',
-        compact ? 'px-3 py-2.5' : 'px-4 py-3.5',
-      )}
-    >
-      <span
-        className={cn(
-          'shrink-0 text-center font-mono tabular-nums',
-          compact ? 'w-4 pt-1.5 text-[11px]' : 'w-8 pt-3 text-[13px]',
-          rank <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground',
-        )}
+    <tr className="content-auto-row border-b border-hairline transition-colors hover:bg-card/75">
+      <td
+        className={
+          rank === 1
+            ? 'w-12 py-3.5 pl-1.5 pr-3 font-serif text-[17px] italic text-gold'
+            : 'w-12 py-3.5 pl-1.5 pr-3 font-serif text-[17px] italic text-ink-3'
+        }
       >
-        {rank}
-      </span>
-
-      <Avatar
-        className={cn(
-          'shrink-0 rounded-lg border border-border',
-          compact ? 'size-7' : 'size-11',
-          rank <= 3 && 'ring-1 ring-primary/30',
+        {rankLabel}
+      </td>
+      <td className="min-w-[270px] py-3.5 px-3">
+        <div className="flex items-center gap-3">
+          <RepoLogo owner={repo.owner} size="md" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <RepoIdent fullName={repo.fullName} size="md" />
+              <RepoBadges repo={{ ...repo, starDelta7d: undefined, starDelta30d: undefined }} monthly={monthly} />
+            </div>
+            <p className="mt-1 max-w-[420px] truncate text-[12.5px] text-muted-foreground">
+              {repoDescription(repo) || '暂无描述'}
+            </p>
+          </div>
+        </div>
+      </td>
+      <td className="hidden w-[116px] py-3.5 px-3 text-[13px] text-muted-foreground whitespace-nowrap md:table-cell">
+        {repo.language ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className="size-[7px] rounded-full"
+              style={{ backgroundColor: languageColor(repo.language) }}
+            />
+            {repo.language}
+          </span>
+        ) : (
+          '—'
         )}
-      >
-        <AvatarImage
-          src={`https://github.com/${repo.owner}.png?size=96`}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-        />
-        <AvatarFallback className="rounded-lg bg-muted font-mono text-[11px] text-muted-foreground">
-          {(repo.owner || repo.fullName).slice(0, 1).toUpperCase()}
-        </AvatarFallback>
-      </Avatar>
-
-      <div className="min-w-0 flex-1">
-        <div
-          className={cn(
-            'flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5',
-            compact ? 'text-[12px]' : 'text-[15px]',
-          )}
-        >
-          <span className="min-w-0 break-all font-semibold text-primary group-hover:underline">
-            {repo.owner}
+      </td>
+      <td className="hidden w-[118px] py-3.5 px-3 font-mono text-[12px] text-muted-foreground whitespace-nowrap lg:table-cell">
+        {repo.license || '—'}
+      </td>
+      <td className="w-[102px] py-3.5 px-3 text-right font-mono text-[13px] tabular-nums text-foreground">
+        {repo.stars.toLocaleString('zh-CN')}
+      </td>
+      <td className="w-[114px] py-3.5 px-3 text-right whitespace-nowrap">
+        {delta ? (
+          <span className="chip-matte chip-green font-mono tabular-nums">
+            {delta}
+            {repo.deltaSource === 'estimated' ? (
+              <span>
+                估<span className="sr-only">算</span>
+              </span>
+            ) : null}
           </span>
-          <span className="text-muted-foreground">/</span>
-          <span className="min-w-0 break-all font-medium text-foreground group-hover:text-primary">
-            {repo.name}
-          </span>
-        </div>
-
-        <p
-          className={cn(
-            'text-muted-foreground',
-            compact
-              ? 'mt-0.5 line-clamp-1 text-[10.5px] leading-relaxed'
-              : 'mt-1 line-clamp-2 text-[12.5px] leading-relaxed',
-          )}
-        >
-          {repoDescription(repo) || '暂无描述'}
-        </p>
-
-        <div
-          className={cn(
-            'flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground',
-            compact ? 'mt-1 text-[10px]' : 'mt-2 text-[11px]',
-          )}
-        >
-          <RepoBadges repo={repo} monthly={monthly} />
-          {frontier ? (
-            <span className="font-mono tabular-nums">
-              {formatStarDelta(repo, !monthly) ?? (monthly ? '周增量待积累' : '月增量待积累')}
-            </span>
-          ) : null}
-          {repo.language ? (
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden
-                className="size-2 rounded-full"
-                style={{ backgroundColor: languageColor(repo.language) }}
-              />
-              {repo.language}
-            </span>
-          ) : null}
-          <span className="inline-flex items-center gap-1">
-            <Star className="size-3" aria-hidden />
-            {frontier ? repo.stars?.toLocaleString('zh-CN') : formatCount(repo.stars)}
-          </span>
-          {!compact ? (
-            <span className="inline-flex items-center gap-1">
-              <GitFork className="size-3" aria-hidden />
-              {formatCount(repo.forks)}
-            </span>
-          ) : null}
-          {updated ? (
-            <span className="inline-flex items-center gap-1">
-              <Clock className="size-3" aria-hidden />
-              {frontier ? '推送于 ' : ''}{updated}
-            </span>
-          ) : null}
-          {!compact && repo.license ? (
-            <span className="font-mono text-[10px] uppercase tracking-wide">{repo.license}</span>
-          ) : null}
-        </div>
-      </div>
-    </Link>
+        ) : (
+          <span className="text-[12px] text-ink-3">—</span>
+        )}
+      </td>
+      <td className="w-[90px] py-3.5 pl-3 pr-1.5 text-right">
+        <CompareAddButton fullName={repo.fullName} compact />
+      </td>
+    </tr>
   );
 }

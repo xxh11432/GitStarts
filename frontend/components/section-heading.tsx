@@ -1,35 +1,38 @@
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
 
 export default function SectionHeading({
-  index,
   title,
+  subtitle,
   count,
   href,
   actionLabel = '查看全部',
 }: {
-  index: string;
+  index?: string;
   title: string;
+  subtitle?: string;
   count?: number;
   href?: string;
   actionLabel?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-border pb-3">
-      <div className="flex items-baseline gap-3">
-        <span className="font-mono text-[11px] text-muted-foreground">{index}</span>
-        <h2 className="text-section font-semibold text-foreground">{title}</h2>
+    <div className="flex flex-wrap items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="font-serif text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] text-foreground">
+          {title}
+        </h2>
         {typeof count === 'number' ? (
-          <span className="font-mono text-[11px] text-muted-foreground">{count}</span>
+          <span className="font-mono text-[12px] tabular-nums text-ink-3">{count}</span>
+        ) : null}
+        {subtitle ? (
+          <span className="text-[13px] font-normal text-ink-3">{subtitle}</span>
         ) : null}
       </div>
       {href ? (
         <Link
           href={href}
-          className="inline-flex items-center gap-1 font-mono text-[11px] uppercase tracking-[0.12em] text-muted-foreground transition-colors hover:text-primary"
+          className="inline-flex items-center gap-1 whitespace-nowrap text-[13px] font-medium text-muted-foreground transition-colors hover:text-gold"
         >
-          {actionLabel}
-          <ArrowUpRight className="size-3.5" />
+          {actionLabel} →
         </Link>
       ) : null}
     </div>

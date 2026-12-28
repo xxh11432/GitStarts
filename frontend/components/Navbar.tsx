@@ -1,8 +1,9 @@
 import Link from 'next/link';
 
+import BasketPill from './compare/BasketPill';
+import CommandMenu from './command-menu';
 import LoginButton from './LoginButton';
 import MobileNav from './mobile-nav';
-import CommandMenu from './command-menu';
 import NavLinks from './nav-links';
 import ThemeToggle from './theme-toggle';
 import UserMenu from './UserMenu';
@@ -13,31 +14,31 @@ export default async function Navbar() {
   const nickname = me?.nickname ?? 'GitHub 用户';
 
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-      <div className="mx-auto flex h-14 max-w-container items-center gap-3 px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="GitStars 首页">
+    <header className="topbar-glass sticky top-0 z-40 h-[60px]">
+      <div className="mx-auto grid h-full max-w-container grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-7">
+        <Link
+          href="/"
+          className="inline-flex w-fit shrink-0 items-center gap-2.5 text-[15px] font-semibold tracking-[-0.03em] text-foreground"
+          aria-label="GitStars 首页"
+        >
           <img
             src="/icon.svg"
             alt=""
-            width={26}
-            height={26}
-            className="size-[26px] shrink-0 rounded-[7px]"
+            width={24}
+            height={24}
+            className="size-6 shrink-0 rounded-[6px] shadow-sm"
           />
-          <span className="font-display text-[15px] font-semibold tracking-tight text-foreground">
-            GitStars
-          </span>
-          <span className="hidden font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground lg:inline">
-            Ledger
-          </span>
+          <span translate="no">GitStars</span>
         </Link>
 
-        <nav className="ml-2 hidden items-center gap-0.5 md:flex" aria-label="主导航">
+        <nav className="hidden items-center justify-center md:flex" aria-label="主导航">
           <NavLinks />
         </nav>
 
-        <div className="ml-auto flex items-center gap-1.5">
-          <ThemeToggle />
+        <div className="col-start-3 flex items-center justify-end gap-1.5 sm:gap-2">
           <CommandMenu />
+          <BasketPill />
+          <ThemeToggle />
           {me ? (
             <UserMenu nickname={nickname} avatarUrl={me.avatarUrl} />
           ) : (

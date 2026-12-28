@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { ArrowUpRight, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 
 import CompareMatrix from '@/components/compare/CompareMatrix';
 import { fetchSharedComparison } from '@/lib/api';
@@ -19,38 +19,32 @@ export default async function SharedComparisonPage({
   }
 
   return (
-    <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-4 border-b border-border pb-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/5 px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-primary">
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-col gap-3 border-b border-hairline pb-6">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="chip-matte chip-gold">
             <Lock className="size-3" aria-hidden />
-            Shared dossier / 只读分享
+            只读分享
           </span>
           {shared.createdAt ? (
-            <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-              Generated {shared.createdAt}
-            </span>
+            <span className="font-mono text-[12px] text-ink-3">{shared.createdAt.slice(0, 16)}</span>
           ) : null}
         </div>
-        <h1 className="break-words font-display text-title font-semibold text-foreground">
+        <h1 className="break-words font-serif text-[28px] font-semibold leading-[1.25] tracking-[-0.02em] text-foreground">
           {shared.result.repos.map((repo) => repo.fullName).join(' vs ') || '仓库对比'}
         </h1>
-        <p className="max-w-2xl text-body text-muted-foreground">
+        <p className="max-w-[720px] text-[14px] text-muted-foreground">
           这是他人分享的对比结果，只展示对比内容，不包含账号与需求原文。
         </p>
       </header>
 
       <CompareMatrix result={shared.result} />
 
-      <div className="flex flex-wrap items-center gap-4 border-t border-border pt-4">
-        <Link
-          href="/compare"
-          className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:text-primary/70"
-        >
-          自己做一个对比
-          <ArrowUpRight className="size-4" aria-hidden />
+      <div className="flex flex-wrap items-center gap-5 border-t border-hairline pt-4 text-[13px]">
+        <Link href="/compare" className="font-medium text-foreground transition-colors hover:text-gold">
+          自己做一个对比 →
         </Link>
-        <Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
+        <Link href="/" className="text-muted-foreground transition-colors hover:text-foreground">
           返回首页
         </Link>
       </div>

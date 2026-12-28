@@ -4,7 +4,6 @@ import { notFound, redirect } from 'next/navigation';
 import CompareMatrix from '@/components/compare/CompareMatrix';
 import ComparisonShareActions from '@/components/me/ComparisonShareActions';
 import PageHeader from '@/components/page-header';
-import { Button } from '@/components/ui/button';
 import { fetchComparison, fetchMe } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -14,8 +13,7 @@ export default async function ComparisonDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  const me = await fetchMe();
+  const [{ id }, me] = await Promise.all([params, fetchMe()]);
   if (!me) {
     redirect(`/login?next=/me/comparisons/${id}`);
   }
@@ -34,16 +32,17 @@ export default async function ComparisonDetailPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        index="07.1"
-        eyebrow="Comparison detail"
         title={title || '仓库对比'}
-        description={`${comparison.createdAt ? `生成于 ${comparison.createdAt} · ` : ''}schema ${comparison.schemaVersion}${
+        description={`${comparison.createdAt ? `生成于 ${comparison.createdAt.slice(0, 16).replace('T', ' ')} · ` : ''}规则版本 ${comparison.schemaVersion}${
           comparison.ideaId ? ` · 关联想法 #${comparison.ideaId}` : ''
         }`}
         actions={
-          <Button asChild variant="ghost" size="sm" className="rounded-lg">
-            <Link href="/me/comparisons">返回对比历史</Link>
-          </Button>
+          <Link
+            href="/me/comparisons"
+            className="text-[13px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            ← 返回对比记录
+          </Link>
         }
       />
 

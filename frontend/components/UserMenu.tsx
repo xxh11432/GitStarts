@@ -2,11 +2,10 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Bookmark, History, LogOut, MessageSquare, Scale, Sparkles, User } from 'lucide-react';
+import { Bookmark, LogOut, MessageSquare, Scale, Sparkles, User } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,62 +39,67 @@ export default function UserMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-2 px-1.5">
-          <Avatar className="size-6 rounded-lg">
+        <button
+          type="button"
+          aria-label={`账号菜单：${nickname}`}
+          title={nickname}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-transform hover:-translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Avatar className="size-8 rounded-full border border-hairline">
             {avatarUrl ? <AvatarImage src={avatarUrl} alt="" /> : null}
-            <AvatarFallback className="rounded-lg bg-primary font-mono text-[10px] text-primary-foreground">
+            <AvatarFallback className="btn-obsidian text-[12px] font-medium">
               {nickname.slice(0, 1)}
             </AvatarFallback>
           </Avatar>
-          <span className="hidden max-w-[7rem] truncate text-[13px] lg:inline">{nickname}</span>
-        </Button>
+        </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuLabel className="flex flex-col gap-0.5">
-          <span className="truncate text-sm">{nickname}</span>
-          <span className="font-mono text-[10px] font-normal uppercase tracking-[0.12em] text-muted-foreground">
-            GitHub account
-          </span>
+      <DropdownMenuContent
+        align="end"
+        className="w-48 rounded-xl border border-hairline bg-card p-1.5 shadow-float"
+      >
+        <DropdownMenuLabel className="flex flex-col gap-0.5 px-2.5 py-2">
+          <span className="truncate text-[13.5px] font-medium text-foreground">{nickname}</span>
+          <span className="text-[11.5px] font-normal text-muted-foreground">已连接 GitHub</span>
         </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
+        <DropdownMenuSeparator className="my-1" />
+        <DropdownMenuItem asChild className="rounded-lg px-2.5 py-2 text-[13px]">
           <Link href="/me">
-            <User className="size-4" aria-hidden />
+            <User className="size-4 text-muted-foreground" aria-hidden />
             个人中心
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className="rounded-lg px-2.5 py-2 text-[13px]">
           <Link href="/me/favorites">
-            <Bookmark className="size-4" aria-hidden />
+            <Bookmark className="size-4 text-muted-foreground" aria-hidden />
             我的收藏
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className="rounded-lg px-2.5 py-2 text-[13px]">
           <Link href="/me/comparisons">
-            <Scale className="size-4" aria-hidden />
-            对比历史
+            <Scale className="size-4 text-muted-foreground" aria-hidden />
+            对比记录
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className="rounded-lg px-2.5 py-2 text-[13px]">
           <Link href="/me/ideas">
-            <Sparkles className="size-4" aria-hidden />
-            我的想法
+            <Sparkles className="size-4 text-muted-foreground" aria-hidden />
+            保存的想法
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
+        <DropdownMenuItem asChild className="rounded-lg px-2.5 py-2 text-[13px]">
           <Link href="/me/conversations">
-            <MessageSquare className="size-4" aria-hidden />
+            <MessageSquare className="size-4 text-muted-foreground" aria-hidden />
             会话历史
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        <DropdownMenuSeparator className="my-1" />
         <DropdownMenuItem
           onSelect={(event) => {
             event.preventDefault();
             void handleLogout();
           }}
           disabled={busy}
-          className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+          className="rounded-lg px-2.5 py-2 text-[13px] text-destructive focus:bg-destructive/10 focus:text-destructive"
         >
           <LogOut className="size-4" aria-hidden />
           {busy ? '退出中…' : '退出登录'}

@@ -1,16 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, Plus, X } from 'lucide-react';
+import { startTransition, useEffect, useRef, useState, type FormEvent } from 'react';
+import { X } from 'lucide-react';
+import { toast } from 'sonner';
 
 import CompareMatrix from './CompareMatrix';
+import RepoLogo from '@/components/repo-logo';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { readBasket } from '@/lib/compare-basket';
 import { COMPARE_STATE_KEY, readState, writeState } from '@/lib/workbench-storage';
 import {
@@ -76,9 +73,9 @@ export default function CompareWorkbench({
   const abortRef = useRef<AbortController | null>(null);
   const dirtyRef = useRef(false);
   const busy = phase !== 'idle';
-  const hasUrlSeed = initialRepos.length > 0 || initialIdeaId != null || initialRawText.trim().length > 0;
+  const hasUrlSeed =
+    initialRepos.length > 0 || initialIdeaId != null || initialRawText.trim().length > 0;
 
-  // 没有 URL 参数时恢复上次对比；从匹配带仓库进来则视为一次新的对比。
   useEffect(() => {
     if (!hasUrlSeed) {
       const cached = readState<CompareCache>(COMPARE_STATE_KEY);
@@ -98,7 +95,6 @@ export default function CompareWorkbench({
         }
       }
     } else if (initialRepos.length === 0 && !initialComparison) {
-      // 从想法继续对比但没有历史结果时，用对比篮里的候选兜底，避免页面空白。
       const basket = readBasket();
       if (basket.length > 0) {
         setRepos(basket);
@@ -171,7 +167,7 @@ export default function CompareWorkbench({
       return;
     }
     if (!ideaId && !rawText.trim()) {
-      setError('请先描述需求，或从匹配结果进入');
+      setError('请先填写选型场景，或从匹配结果进入');
       return;
     }
     markDirty();
@@ -190,8 +186,14 @@ export default function CompareWorkbench({
         },
         {
           onPlan: (next) => setPlan(next),
-          onCell: (cell) =>
-            setCells((current) => ({ ...current, [`${cell.dimensionKey}::${cell.repoKey}`]: cell })),
+          onCell: (cell) => {
+            startTransition(() => {
+              setCells((current) => ({
+                ...current,
+                [`${cell.dimensionKey}::${cell.repoKey}`]: cell,
+              }));
+            });
+          },
           onVerdict: (next) => setVerdict(next),
           onDone: (next) => setDone(next),
           onError: (event) => setError(event.message),
@@ -223,9 +225,7 @@ export default function CompareWorkbench({
   };
 
   const share = async () => {
-    if (!done?.comparisonId || busy) {
-      return;
-    }
+    if (!done?.comparisonId || busy) return;
     setPhase('sharing');
     setError(null);
     try {
@@ -236,8 +236,10 @@ export default function CompareWorkbench({
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);
+        toast('已复制只读分享链接（不含账号与需求原文）');
       } catch {
         setCopied(false);
+        toast('已生成只读分享链接');
       }
     } catch (err) {
       setError(err instanceof CompareRequestError ? err.message : '分享失败，请稍后重试');
@@ -265,45 +267,32 @@ export default function CompareWorkbench({
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-            Case setup / 对比对象
-          </h2>
-          <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-            {repos.length} / 4 selected
+      <section className="surface-card flex flex-col gap-3.5 px-5 py-[18px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-1 text-[12.5px] font-medium text-ink-3">
+            对比对象（{repos.length}/4）
           </span>
-        </div>
-
-        <div className="flex flex-col gap-4 p-4">
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap gap-2">
-              {repos.map((repo) => (
-                <span
-                  key={repo}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-foreground"
-                >
-                  {repo}
-                  <button
-                    type="button"
-                    onClick={() => removeRepo(repo)}
-                    disabled={busy}
-                    aria-label={`移除 ${repo}`}
-                    className="text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
-                  >
-                    <X className="size-3" aria-hidden />
-                  </button>
-                </span>
-              ))}
-              {repos.length === 0 ? (
-                <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-                  还没有选择仓库
-                </p>
-              ) : null}
-            </div>
-
-            <div className="flex gap-2">
-              <Input
+          {repos.map((repo) => (
+            <span
+              key={repo}
+              className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-mono text-[12px] text-foreground"
+            >
+              <RepoLogo owner={repo} size="xs" />
+              <span translate="no">{repo}</span>
+              <button
+                type="button"
+                onClick={() => removeRepo(repo)}
+                disabled={busy}
+                aria-label={`移除 ${repo}`}
+                className="text-ink-3 transition-colors hover:text-destructive disabled:opacity-50"
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </span>
+          ))}
+          {repos.length < 4 ? (
+            <div className="inline-flex items-center gap-1.5">
+              <input
                 value={repoInput}
                 onChange={(event) => setRepoInput(event.target.value)}
                 onKeyDown={(event) => {
@@ -312,39 +301,31 @@ export default function CompareWorkbench({
                     addRepo(repoInput);
                   }
                 }}
-                disabled={busy || repos.length >= 4}
-                placeholder="owner/name，例如 langgenius/dify"
-                className="h-9 rounded-lg font-mono text-[12px]"
+                disabled={busy}
+                placeholder="+ 输入 owner/name 或粘贴 GitHub 链接…"
+                aria-label="添加对比仓库"
+                className="h-[30px] w-[230px] rounded-full border border-hairline bg-background px-3 font-mono text-[12px] text-foreground outline-none placeholder:font-sans placeholder:text-ink-3 focus:border-foreground"
               />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => addRepo(repoInput)}
-                disabled={busy || !repoInput.trim() || repos.length >= 4}
-                className="h-9 shrink-0 rounded-lg"
-              >
-                <Plus className="size-3.5" data-icon="inline-start" />
-                添加
-              </Button>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              支持直接输入 owner/name 或粘贴 GitHub 链接；一次最多对比 4 个仓库。
-            </p>
-          </div>
-
-          <form onSubmit={submit} className="flex flex-col gap-3 border-t border-border pt-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <Label htmlFor="compare-requirement" className="text-sm font-semibold text-foreground">
-                选型需求
-              </Label>
-              {ideaId ? (
-                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                  使用匹配记录 #{ideaId} · 新描述会覆盖
-                </span>
+              {repoInput.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => addRepo(repoInput)}
+                  disabled={busy}
+                  className="inline-flex h-[30px] items-center rounded-full border border-hairline bg-card px-3 text-[12px] font-medium text-foreground hover:bg-secondary"
+                >
+                  添加
+                </button>
               ) : null}
             </div>
-            <Textarea
+          ) : null}
+        </div>
+
+        <form onSubmit={submit} className="flex flex-col gap-3 border-t border-hairline pt-3.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <label htmlFor="compare-requirement" className="shrink-0 pt-2 text-[13px] font-medium text-foreground">
+              选型场景：
+            </label>
+            <textarea
               id="compare-requirement"
               value={rawText}
               onChange={(event) => {
@@ -354,146 +335,111 @@ export default function CompareWorkbench({
                   setIdeaId(null);
                 }
               }}
-              rows={3}
+              rows={2}
               maxLength={4000}
               disabled={busy}
               placeholder={
                 ideaId
-                  ? '可留空，直接使用匹配记录里的需求'
-                  : '例如：团队要私有部署知识库，必须支持 Docker 与中文全文检索'
+                  ? `已关联匹配记录 #${ideaId}（留空直接使用该记录需求）`
+                  : '例如：团队需要私有部署中文知识库，必须支持 Docker Compose 与 MIT 许可'
               }
-              className="min-h-[96px] resize-none rounded-lg text-sm leading-relaxed"
+              className="field-sizing-content min-h-[42px] flex-1 resize-none rounded-lg border border-hairline bg-background px-3 py-2 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-ink-3 focus:border-foreground"
             />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="compare-force"
-                  checked={force}
-                  onCheckedChange={setForce}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={force}
+                onChange={(event) => setForce(event.target.checked)}
+                disabled={busy}
+                className="size-3.5 rounded accent-foreground"
+              />
+              忽略 7 天结果缓存，重新生成
+            </label>
+
+            <div className="flex items-center gap-2">
+              {done?.comparisonId ? (
+                <button
+                  type="button"
+                  onClick={() => void share()}
                   disabled={busy}
-                />
-                <Label
-                  htmlFor="compare-force"
-                  className="text-[11px] font-normal text-muted-foreground"
+                  className="inline-flex h-[32px] items-center rounded-full border border-hairline bg-card px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary disabled:opacity-45"
                 >
-                  忽略缓存，重新生成
-                </Label>
-              </div>
+                  {phase === 'sharing' ? '生成中…' : copied ? '已复制分享链接' : '复制只读分享链接'}
+                </button>
+              ) : null}
+              {shareUrl ? (
+                <a
+                  href={shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[12.5px] font-medium text-gold hover:underline"
+                >
+                  打开分享 ↗
+                </a>
+              ) : null}
               {phase === 'streaming' ? (
-                <Button type="button" variant="outline" size="sm" onClick={stop} className="rounded-lg">
-                  停止
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={busy || repos.length < 2 || (!ideaId && !rawText.trim())}
-                  className="rounded-lg"
+                <button
+                  type="button"
+                  onClick={stop}
+                  className="inline-flex h-[32px] items-center rounded-full border border-hairline bg-card px-4 text-[12.5px] font-medium text-foreground hover:bg-secondary"
                 >
-                  开始对比
-                  <ArrowUpRight className="size-3.5" data-icon="inline-end" />
-                </Button>
+                  停止
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={busy || repos.length < 2 || (!ideaId && !rawText.trim())}
+                  className="btn-obsidian inline-flex h-[32px] items-center rounded-full px-4 text-[13px] font-medium disabled:opacity-45"
+                >
+                  开始对比 →
+                </button>
               )}
             </div>
-          </form>
-        </div>
+          </div>
+        </form>
       </section>
 
       {error ? (
-        <Alert
-          variant="destructive"
-          className="rounded-lg border-destructive/40 bg-destructive/5 px-4 py-3"
-        >
-          <AlertDescription className="text-xs">{error}</AlertDescription>
+        <Alert variant="destructive" className="rounded-xl border-destructive/30 bg-destructive/5 px-4 py-3">
+          <AlertDescription className="text-[13px]">{error}</AlertDescription>
         </Alert>
       ) : null}
 
       {phase === 'streaming' ? (
-        <div className="rounded-xl border border-border bg-card px-4 py-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-primary">
-              {plan ? 'Generating cells' : 'Preparing comparison'}
+        <div className="surface-card px-5 py-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12.5px]">
+            <span className="font-medium text-foreground">
+              {plan ? '正在逐格生成证据对比…' : '正在准备对比维度与索引证据…'}
             </span>
-            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-              {plan ? `${ready} / ${expected} cells` : '—'}
+            <span className="font-mono tabular-nums text-ink-3">
+              {plan ? `${ready} / ${expected} 格` : '—'}
             </span>
           </div>
           <Progress
             value={expected > 0 ? Math.round((ready / expected) * 100) : 0}
-            className="mt-2 h-1.5 rounded-lg bg-muted"
+            className="mt-2 h-1.5 rounded-full bg-secondary [&>div]:bg-gold-bright"
           />
         </div>
       ) : null}
 
       {initialComparison && !plan && phase === 'idle' ? (
         <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/5 px-4 py-2.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-primary">
-              上次对比结果 · #{initialComparison.id}
-            </span>
-            <span className="text-[11px] text-muted-foreground">
-              下方为上次生成的结果；修改仓库或需求后重新对比会生成新结果。
-            </span>
-          </div>
+          <p className="text-[12.5px] text-ink-3">
+            以下为该想法最近一次生成的对比结果（#{initialComparison.id}）；调整仓库或需求后点击「开始对比」会生成新结果。
+          </p>
           <CompareMatrix result={initialComparison.result} />
         </section>
       ) : null}
 
       {result ? <CompareMatrix result={result} /> : null}
 
-      {!plan && !done && phase === 'idle' && !error && !initialComparison ? (
-        <div className="grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-3">
-          {[
-            ['01', '选择仓库', '2–4 个候选，支持 owner/name 或 GitHub 链接。'],
-            ['02', '描述需求', '从匹配记录带入，或直接粘贴场景与硬条件。'],
-            ['03', '生成档案', '8 维矩阵、逐格证据抽屉、可导出的结论。'],
-          ].map(([step, title, detail]) => (
-            <div key={step} className="bg-card p-4">
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                Step {step}
-              </p>
-              <h3 className="mt-2 text-sm font-semibold text-foreground">{title}</h3>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{detail}</p>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
       {done ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
-          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-            {done.tookMs} ms{done.cached ? ' · cached (not billed)' : ''}
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {done.comparisonId ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void share()}
-                disabled={busy}
-                className="rounded-lg"
-              >
-                {phase === 'sharing' ? '生成分享链接…' : '生成只读分享链接'}
-              </Button>
-            ) : (
-              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                结果未落库，暂不能分享
-              </span>
-            )}
-            {shareUrl ? (
-              <button
-                type="button"
-                onClick={() => {
-                  window.open(shareUrl, '_blank', 'noopener,noreferrer');
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/5 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-primary hover:bg-primary/10"
-              >
-                {copied ? '已复制 · 打开分享' : '打开分享链接'}
-                <ArrowUpRight className="size-3" aria-hidden />
-              </button>
-            ) : null}
-          </div>
+        <div className="text-[12.5px] text-ink-3">
+          生成耗时 <span className="font-mono tabular-nums">{done.tookMs} ms</span>
+          {done.cached ? ' · 命中缓存（本次不扣额度）' : ''}
         </div>
       ) : null}
     </div>

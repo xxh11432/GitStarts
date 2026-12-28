@@ -57,9 +57,14 @@ export default function RepoBookmarkButton({
       disabled={busy}
       aria-label={favorited ? `取消收藏 ${fullName}` : `收藏 ${fullName}`}
       aria-pressed={favorited}
-      className="size-7 rounded-lg text-muted-foreground hover:text-primary"
+      className={cn(
+        'size-7 rounded-[6px] transition-colors',
+        favorited
+          ? 'btn-active-gold hover:bg-gold/15'
+          : 'text-muted-foreground hover:bg-secondary hover:text-gold',
+      )}
     >
-      <Bookmark className={cn('size-3.5', favorited && 'fill-current text-primary')} aria-hidden />
+      <Bookmark className={cn('size-3.5', favorited && 'fill-current')} aria-hidden />
     </Button>
   );
 }

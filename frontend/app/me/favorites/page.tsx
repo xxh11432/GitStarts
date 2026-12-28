@@ -4,7 +4,6 @@ import { redirect } from 'next/navigation';
 import FavoritesManager from '@/components/me/FavoritesManager';
 import PageHeader from '@/components/page-header';
 import Pagination from '@/components/me/Pagination';
-import { Button } from '@/components/ui/button';
 import { fetchMe, fetchMyFavorites } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -16,8 +15,7 @@ export default async function FavoritesPage({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  const sp = await searchParams;
-  const me = await fetchMe();
+  const [sp, me] = await Promise.all([searchParams, fetchMe()]);
   if (!me) {
     redirect('/login?next=/me/favorites');
   }
@@ -28,14 +26,12 @@ export default async function FavoritesPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        index="05"
-        eyebrow="My favorites"
         title="收藏与备注"
         description="收藏保存在账号下，换设备或重新登录后仍然可见。"
         actions={
-          <Button asChild variant="ghost" size="sm" className="rounded-lg">
-            <Link href="/me">返回个人中心</Link>
-          </Button>
+          <Link href="/me" className="text-[13px] font-medium text-muted-foreground hover:text-foreground">
+            ← 返回个人中心
+          </Link>
         }
       />
       <FavoritesManager key={currentPage} initialItems={data?.items ?? []} total={data?.total ?? 0} />

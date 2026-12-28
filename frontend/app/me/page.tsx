@@ -1,9 +1,8 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowUpRight } from 'lucide-react';
 
-import IdentityBindings from '@/components/me/IdentityBindings';
 import AccountDangerZone from '@/components/me/AccountDangerZone';
+import IdentityBindings from '@/components/me/IdentityBindings';
 import ProfileEditor from '@/components/me/ProfileEditor';
 import RecommendationList from '@/components/me/RecommendationList';
 import QuotaBadge from '@/components/QuotaBadge';
@@ -43,110 +42,104 @@ export default async function MePage() {
     fetchMyConversations(1, 5),
   ]);
 
+  const nickname = me.nickname ?? 'GitHub 用户';
   const assets = [
     {
       title: '收藏仓库',
       count: favorites?.total ?? 0,
       href: '/me/favorites',
-      description: favorites?.items[0]?.repo.fullName ?? '收藏会在所有设备与会话间同步',
+      description: '跨设备同步，支持备注',
     },
     {
       title: '对比记录',
       count: comparisons?.total ?? 0,
       href: '/me/comparisons',
-      description: comparisons?.items[0]?.repoKeys.join(' vs ') ?? '保存每次对比结论并支持只读分享',
+      description: '支持导出与只读分享',
     },
     {
       title: '会话历史',
       count: conversations?.total ?? 0,
       href: '/me/conversations',
-      description: conversations?.items[0]?.title ?? '回看与 AI 的历史对话',
+      description: '回看工具检索与仓库卡片',
     },
     {
-      title: '我的想法',
+      title: '保存的想法',
       count: ideas?.total ?? 0,
       href: '/me/ideas',
-      description: ideas?.items[0]?.title ?? '结构化需求可继续用于匹配与对比',
+      description: '保留结构化条件继续选型',
     },
   ];
 
+  // 仅向客户端组件传递视图必需字段
+  const projectedProfile: Profile = profile
+    ? {
+        skills: profile.skills,
+        interests: profile.interests,
+        preferences: profile.preferences,
+        updatedAt: profile.updatedAt,
+      }
+    : EMPTY_PROFILE;
+
   return (
-    <div className="flex flex-col gap-8">
-      <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="flex items-center gap-4 p-5">
-            <Avatar className="size-16 rounded-lg">
-              {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
-              <AvatarFallback className="rounded-lg bg-primary font-display text-2xl text-primary-foreground">
-                {(me.nickname ?? '我').slice(0, 1)}
-              </AvatarFallback>
-            </Avatar>
-            <div className="min-w-0">
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                Account dossier
-              </p>
-              <h1 className="mt-1 truncate font-display text-title font-semibold text-foreground">
-                {me.nickname ?? 'GitHub 用户'}
-              </h1>
-              <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-                ID {me.id} · via GitHub
-              </p>
-            </div>
-          </div>
-          <div className="border-t border-border p-4 lg:border-l lg:border-t-0">
-            <QuotaBadge initial={me.quota} />
+    <div className="flex flex-col gap-10">
+      <header className="flex flex-wrap items-end justify-between gap-5 border-b border-hairline pb-6">
+        <div className="flex items-center gap-4">
+          <Avatar className="size-[50px] rounded-full border border-hairline">
+            {me.avatarUrl ? <AvatarImage src={me.avatarUrl} alt="" /> : null}
+            <AvatarFallback className="btn-obsidian text-[18px] font-medium">
+              {nickname.slice(0, 1)}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <h1 className="truncate font-serif text-[26px] font-semibold leading-[1.2] text-foreground">
+              {nickname}
+            </h1>
+            <p className="mt-1 text-[13px] text-ink-3">
+              已绑定 GitHub 账号 · 每日 00:00 重置 AI 额度
+            </p>
           </div>
         </div>
+        <QuotaBadge initial={me.quota} variant="card" />
+      </header>
+
+      <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4" aria-label="我的资产">
+        {assets.map((asset) => (
+          <Link
+            key={asset.title}
+            href={asset.href}
+            className="surface-card surface-card-hover flex flex-col gap-1.5 px-5 py-[18px] text-left"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[13px] font-medium text-muted-foreground">{asset.title}</span>
+              <span className="font-serif text-[26px] font-semibold tabular-nums text-foreground">
+                {asset.count}
+              </span>
+            </div>
+            <span className="text-[12px] text-ink-3">{asset.description}</span>
+          </Link>
+        ))}
       </section>
 
-      <ProfileEditor initial={profile ?? EMPTY_PROFILE} />
+      <ProfileEditor initial={projectedProfile} />
 
-      <section className="flex flex-col gap-3">
-        <SectionHeading index="02" title="为你推荐" count={recommendations?.length ?? 0} />
-        <p className="text-[11px] text-muted-foreground">
-          按技能、兴趣与偏好匹配，已排除收藏过的仓库。
-        </p>
+      <section className="flex flex-col gap-4">
+        <SectionHeading
+          title="为你推荐"
+          subtitle="按技能、兴趣与偏好匹配，已排除收藏过的仓库"
+          count={recommendations?.length ?? 0}
+        />
         <RecommendationList items={recommendations ?? []} />
       </section>
 
-      <section className="flex flex-col gap-3">
-        <SectionHeading index="03" title="我的资产" />
-        <div className="grid gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-2 xl:grid-cols-4">
-          {assets.map((asset) => (
-            <Link
-              key={asset.title}
-              href={asset.href}
-              className="group flex flex-col gap-2 bg-card p-4 transition-colors hover:bg-muted"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-[13px] font-medium text-foreground">{asset.title}</h3>
-                <span className="font-display text-xl font-semibold tabular-nums text-primary">
-                  {asset.count}
-                </span>
-              </div>
-              <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                {asset.description}
-              </p>
-              <ArrowUpRight
-                className="mt-auto size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                aria-hidden
-              />
-            </Link>
-          ))}
-        </div>
-      </section>
-
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-              Recent comparisons / 最近对比
-            </h2>
+        <section className="surface-card flex min-w-0 flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-3.5">
+            <h2 className="text-[14px] font-semibold text-foreground">最近对比</h2>
             <Link
               href="/me/comparisons"
-              className="font-mono text-[10px] uppercase tracking-[0.1em] text-primary hover:underline"
+              className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-gold"
             >
-              全部
+              全部 →
             </Link>
           </div>
           <div className="p-4">
@@ -156,40 +149,37 @@ export default async function MePage() {
                   <li key={item.id}>
                     <Link
                       href={`/me/comparisons/${item.id}`}
-                      className="group flex min-w-0 items-start gap-3 rounded-lg border border-border bg-background px-3 py-2 transition-colors hover:border-primary/40"
+                      className="flex min-w-0 items-start gap-3 rounded-lg bg-secondary/45 px-3.5 py-2.5 transition-colors hover:bg-secondary"
                     >
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {String(index + 1).padStart(2, '0')}
+                      <span className="font-serif text-[14px] italic text-ink-3">
+                        0{index + 1}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-mono text-[12px] text-foreground">
+                        <p className="truncate font-mono text-[12.5px] text-foreground">
                           {item.repoKeys.join(' vs ')}
                         </p>
-                        <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                          {formatTime(item.createdAt)} · {item.shared ? 'shared' : 'private'}
+                        <p className="mt-0.5 text-[11.5px] text-ink-3">
+                          {formatTime(item.createdAt)} · {item.shared ? '已分享' : '仅自己可见'}
                         </p>
                       </div>
-                      <ArrowUpRight className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                     </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] text-muted-foreground">还没有对比记录。</p>
+              <p className="px-1 py-2 text-[13px] text-ink-3">还没有对比记录。</p>
             )}
           </div>
         </section>
 
-        <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-            <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-              Recent conversations / 最近会话
-            </h2>
+        <section className="surface-card flex min-w-0 flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-hairline px-5 py-3.5">
+            <h2 className="text-[14px] font-semibold text-foreground">最近会话</h2>
             <Link
               href="/me/conversations"
-              className="font-mono text-[10px] uppercase tracking-[0.1em] text-primary hover:underline"
+              className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-gold"
             >
-              全部
+              全部 →
             </Link>
           </div>
           <div className="p-4">
@@ -199,26 +189,25 @@ export default async function MePage() {
                   <li key={item.id}>
                     <Link
                       href={`/me/conversations/${item.id}`}
-                      className="group flex min-w-0 items-start gap-3 rounded-lg border border-border bg-background px-3 py-2 transition-colors hover:border-primary/40"
+                      className="flex min-w-0 items-start gap-3 rounded-lg bg-secondary/45 px-3.5 py-2.5 transition-colors hover:bg-secondary"
                     >
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {String(index + 1).padStart(2, '0')}
+                      <span className="font-serif text-[14px] italic text-ink-3">
+                        0{index + 1}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] text-foreground">
+                        <p className="truncate text-[13px] text-foreground">
                           {item.title || `会话 #${item.id}`}
                         </p>
-                        <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                          {item.messageCount} messages · {formatTime(item.updatedAt)}
+                        <p className="mt-0.5 text-[11.5px] text-ink-3">
+                          {item.messageCount} 条消息 · {formatTime(item.updatedAt)}
                         </p>
                       </div>
-                      <ArrowUpRight className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                     </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-[11px] text-muted-foreground">还没有会话记录。</p>
+              <p className="px-1 py-2 text-[13px] text-ink-3">还没有会话记录。</p>
             )}
           </div>
         </section>

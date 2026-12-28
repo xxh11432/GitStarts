@@ -1,11 +1,9 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowUpRight } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
 import PageHeader from '@/components/page-header';
 import Pagination from '@/components/me/Pagination';
-import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { fetchMe, fetchMyComparisons } from '@/lib/api';
 
@@ -22,8 +20,7 @@ export default async function ComparisonsPage({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  const sp = await searchParams;
-  const me = await fetchMe();
+  const [sp, me] = await Promise.all([searchParams, fetchMe()]);
   if (!me) {
     redirect('/login?next=/me/comparisons');
   }
@@ -34,50 +31,37 @@ export default async function ComparisonsPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        index="07"
-        eyebrow="Comparison history"
         title="对比记录"
-        description="打开记录可导出 Markdown、创建或撤销只读分享。"
+        description="打开记录可导出 Markdown、创建或撤销只读分享链接。"
         actions={
-          <Button asChild variant="ghost" size="sm" className="rounded-lg">
-            <Link href="/me">返回个人中心</Link>
-          </Button>
+          <Link href="/me" className="text-[13px] font-medium text-muted-foreground hover:text-foreground">
+            ← 返回个人中心
+          </Link>
         }
       />
 
       {data?.items.length ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           {data.items.map((item, index) => (
             <Link
               key={item.id}
               href={`/me/comparisons/${item.id}`}
-              className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
+              className="surface-card surface-card-hover flex items-center gap-4 px-5 py-4"
             >
-              <span className="pt-0.5 font-mono text-[10px] text-muted-foreground">
+              <span className="font-serif text-[16px] italic text-ink-3">
                 {String(index + 1).padStart(2, '0')}
               </span>
               <div className="min-w-0 flex-1">
-                <h2 className="truncate font-mono text-[12px] font-medium text-foreground">
+                <h2 className="truncate font-mono text-[13.5px] font-medium text-foreground">
                   {item.repoKeys.join(' vs ')}
                 </h2>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                  {formatTime(item.createdAt)} · schema {item.schemaVersion}
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {formatTime(item.createdAt)} · 规则版本 {item.schemaVersion}
                 </p>
               </div>
-              <span
-                className={cn(
-                  'shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em]',
-                  item.shared
-                    ? 'border-primary/40 bg-primary/5 text-primary'
-                    : 'border-border bg-muted text-muted-foreground',
-                )}
-              >
-                {item.shared ? '已分享' : '未分享'}
+              <span className={cn('chip-matte', item.shared && 'chip-green')}>
+                {item.shared ? '已分享' : '仅自己可见'}
               </span>
-              <ArrowUpRight
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                aria-hidden
-              />
             </Link>
           ))}
         </div>
@@ -86,9 +70,12 @@ export default async function ComparisonsPage({
           title="还没有对比记录"
           description="去对比工作台生成第一条可追溯的选型结论。"
           action={
-            <Button asChild variant="outline" size="sm" className="rounded-lg">
-              <Link href="/compare">去对比工作台</Link>
-            </Button>
+            <Link
+              href="/compare"
+              className="btn-obsidian inline-flex h-8 items-center rounded-full px-4 text-[12.5px] font-medium"
+            >
+              去深度对比
+            </Link>
           }
         />
       )}

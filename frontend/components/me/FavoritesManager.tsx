@@ -5,6 +5,8 @@ import { useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
+import RepoIdent from '@/components/repo-ident';
+import RepoLogo from '@/components/repo-logo';
 import { repoDescription } from '@/lib/labels';
 import {
   AlertDialog,
@@ -77,9 +79,12 @@ export default function FavoritesManager({
         title="还没有收藏"
         description="去仓库详情页点击「收藏」，备注与分类会一起沉淀到这里。"
         action={
-          <Button asChild variant="outline" size="sm" className="rounded-lg">
-            <Link href="/repos">浏览仓库</Link>
-          </Button>
+          <Link
+            href="/repos"
+            className="btn-obsidian inline-flex h-8 items-center rounded-full px-4 text-[12.5px] font-medium"
+          >
+            浏览仓库库
+          </Link>
         }
       />
     );
@@ -87,63 +92,56 @@ export default function FavoritesManager({
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-        共 {totalCount} 个收藏
+      <p className="text-[12.5px] text-ink-3">
+        共 <strong className="font-mono font-medium tabular-nums text-foreground">{totalCount}</strong>{' '}
+        个收藏
         {items.length < totalCount ? ` · 当前展示 ${items.length} 个` : ''}
       </p>
-      {error ? <p className="text-[11px] text-destructive">{error}</p> : null}
+      {error ? <p className="text-[12.5px] text-destructive">{error}</p> : null}
 
-      {items.map((item, index) => (
-        <article key={item.id} className="rounded-xl border border-border bg-card p-4">
+      {items.map((item) => (
+        <article key={item.id} className="surface-card p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
-                <Link
-                  href={`/repos/${item.repo.fullName}`}
-                  className="font-mono text-[12px] font-medium text-foreground decoration-primary decoration-2 underline-offset-4 hover:underline"
-                >
-                  {item.repo.fullName}
-                </Link>
-                {item.repo.inCatalog === false ? (
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                    历史收录
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <RepoLogo owner={item.repo.owner} size="md" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <RepoIdent fullName={item.repo.fullName} size="md" />
+                  {item.repo.inCatalog === false ? (
+                    <span className="chip-matte">历史收录</span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {[item.repo.language, item.repo.category].filter(Boolean).join(' · ') || '未分类'}
+                  {' · '}
+                  <span className="font-mono tabular-nums">
+                    {item.repo.stars.toLocaleString('zh-CN')} ★
                   </span>
-                ) : null}
+                </p>
               </div>
-              <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                {[item.repo.language, item.repo.category].filter(Boolean).join(' · ') || '未分类'}
-                {' · '}★ {item.repo.stars.toLocaleString('en-US')}
-              </p>
             </div>
             <div className="flex shrink-0 gap-2">
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="sm"
                 onClick={() => startEdit(item)}
-                className="rounded-lg"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground hover:bg-secondary"
               >
-                <Pencil className="size-3" data-icon="inline-start" />
+                <Pencil className="size-3" aria-hidden />
                 备注
-              </Button>
-              <Button
+              </button>
+              <button
                 type="button"
-                variant="destructive"
-                size="sm"
                 onClick={() => setPendingRemove(item)}
                 disabled={busyId === item.id}
-                className="rounded-lg"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-45"
               >
-                <Trash2 className="size-3" data-icon="inline-start" />
+                <Trash2 className="size-3" aria-hidden />
                 {busyId === item.id ? '处理中…' : '取消收藏'}
-              </Button>
+              </button>
             </div>
           </div>
 
-          <p className="mt-2 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-2.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
             {repoDescription(item.repo) || '暂无简介'}
           </p>
 
@@ -154,14 +152,14 @@ export default function FavoritesManager({
                 onChange={(event) => setDraft(event.target.value)}
                 maxLength={500}
                 placeholder="为什么收藏它？"
-                className="h-8 min-w-[200px] flex-1 rounded-lg text-xs"
+                className="h-9 min-w-[200px] flex-1 rounded-lg border-hairline bg-background text-[13px]"
               />
               <Button
                 type="button"
                 size="sm"
                 onClick={() => void saveNote(item.id)}
                 disabled={busyId === item.id}
-                className="rounded-lg"
+                className="btn-obsidian h-9 rounded-lg px-4"
               >
                 保存
               </Button>
@@ -170,31 +168,34 @@ export default function FavoritesManager({
                 variant="outline"
                 size="sm"
                 onClick={() => setEditingId(null)}
-                className="rounded-lg"
+                className="h-9 rounded-lg border-hairline"
               >
                 取消
               </Button>
             </div>
           ) : item.note ? (
-            <p className="mt-2 rounded-r-md border-l-2 border-highlight bg-highlight/10 px-2 py-1 text-[11px] text-foreground">
+            <p className="mt-3 rounded-lg bg-secondary px-3 py-2 text-[12.5px] text-foreground">
               备注：{item.note}
             </p>
           ) : null}
         </article>
       ))}
 
-      <AlertDialog open={Boolean(pendingRemove)} onOpenChange={(open) => !open && setPendingRemove(null)}>
-        <AlertDialogContent className="rounded-lg">
+      <AlertDialog
+        open={Boolean(pendingRemove)}
+        onOpenChange={(open) => !open && setPendingRemove(null)}
+      >
+        <AlertDialogContent className="rounded-xl border-hairline bg-card">
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-display">取消收藏这个仓库？</AlertDialogTitle>
-            <AlertDialogDescription className="text-[12px] leading-relaxed">
+            <AlertDialogTitle className="font-serif text-[20px]">取消收藏这个仓库？</AlertDialogTitle>
+            <AlertDialogDescription className="text-[13px] leading-relaxed">
               {pendingRemove
                 ? `将从收藏中移除 ${pendingRemove.repo.fullName}，备注也会一起删除。`
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="rounded-lg">保留</AlertDialogCancel>
+            <AlertDialogCancel className="rounded-lg border-hairline">保留</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (pendingRemove) {

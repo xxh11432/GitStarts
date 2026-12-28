@@ -20,7 +20,7 @@ const KEY_OPTIONS: { value: string; label: string; hint: string }[] = [
   { value: 'language', label: '语言', hint: 'TypeScript / Python / Go' },
   { value: 'license', label: '许可证', hint: 'MIT / Apache-2.0 / GPL-3.0' },
   { value: 'category', label: '类目', hint: '站内类目名称' },
-  { value: 'min_stars', label: '最低 star', hint: '例如 1000' },
+  { value: 'min_stars', label: '最低 Star', hint: '例如 1000' },
   { value: 'active_within_days', label: '最近活跃', hint: '最近 N 天内有提交' },
   { value: 'self_hosted', label: '自托管', hint: 'true / docker' },
   { value: 'chinese_fulltext', label: '中文全文检索', hint: 'true' },
@@ -57,8 +57,8 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
     <section className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>
+          <h3 className="text-[13.5px] font-semibold text-foreground">{title}</h3>
+          <p className="mt-0.5 text-[12px] text-ink-3">{hint}</p>
         </div>
         <Button
           type="button"
@@ -66,15 +66,15 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
           size="sm"
           disabled={disabled}
           onClick={() => setConditions(field, [...requirement[field], { key: 'platform', value: '' }])}
-          className="rounded-lg"
+          className="h-8 rounded-lg border-hairline bg-card text-[12.5px]"
         >
-          <Plus className="size-3.5" data-icon="inline-start" />
+          <Plus className="size-3.5" aria-hidden />
           添加
         </Button>
       </div>
 
       {requirement[field].length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border px-3 py-3 text-[11px] text-muted-foreground">
+        <p className="rounded-lg border border-dashed border-hairline-strong px-3 py-3 text-[12px] text-ink-3">
           暂无{title}
         </p>
       ) : (
@@ -84,7 +84,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
             return (
               <li
                 key={`${field}-${index}`}
-                className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_minmax(0,1fr)_auto] sm:items-center"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto] sm:items-center"
               >
                 <Select
                   value={condition.key}
@@ -98,14 +98,12 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                 >
                   <SelectTrigger
                     aria-label={`${title}条件 ${index + 1}`}
-                    className="h-9 rounded-lg font-mono text-[11px]"
+                    className="h-9 rounded-lg border-hairline bg-card text-[12.5px]"
                   >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {!known ? (
-                      <SelectItem value={condition.key}>{condition.key}</SelectItem>
-                    ) : null}
+                    {!known ? <SelectItem value={condition.key}>{condition.key}</SelectItem> : null}
                     {KEY_OPTIONS.map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
@@ -124,12 +122,10 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                     )
                   }
                   placeholder={KEY_OPTIONS.find((option) => option.value === condition.key)?.hint}
-                  className="h-9 rounded-lg font-mono text-[11px]"
+                  className="h-9 rounded-lg border-hairline bg-card font-mono text-[12px]"
                 />
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
-                  size="icon"
                   aria-label={`删除${title}条件 ${index + 1}`}
                   disabled={disabled}
                   onClick={() =>
@@ -138,10 +134,10 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                       requirement[field].filter((_, current) => current !== index),
                     )
                   }
-                  className="justify-self-start text-muted-foreground hover:text-destructive sm:justify-self-end"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-secondary hover:text-destructive disabled:opacity-40"
                 >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                  <Trash2 className="size-3.5" aria-hidden />
+                </button>
               </li>
             );
           })}
@@ -151,56 +147,53 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
   );
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-4 py-2.5">
+    <section className="surface-card overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
         <div>
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-            Structured conditions / 结构化条件
-          </h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            AI 只抽取你明确说过的条件；这里可以修正或补充，再按新条件重新匹配。
+          <h2 className="text-[14px] font-semibold text-foreground">编辑结构化条件</h2>
+          <p className="mt-0.5 text-[12px] text-ink-3">
+            AI 只抽取你明确说过的条件；修正或补充后点击右侧按钮重新排序。
           </p>
         </div>
-        <Button
+        <button
           type="button"
-          size="sm"
           onClick={onApply}
           disabled={disabled}
-          className="rounded-lg"
+          className="btn-obsidian inline-flex h-8 items-center rounded-full px-4 text-[12.5px] font-medium disabled:opacity-45"
         >
-          按这些条件匹配
-        </Button>
+          应用条件重排
+        </button>
       </div>
 
-      <div className="flex flex-col gap-5 p-4">
+      <div className="flex flex-col gap-5 p-5">
         {requirement.degraded ? (
-          <Alert className="rounded-lg border-info/40 bg-info/5 px-3 py-2 text-info">
-            <AlertDescription className="text-[11px] text-info">
+          <Alert className="rounded-lg border-hairline bg-secondary text-foreground">
+            <AlertDescription className="text-[12.5px] text-muted-foreground">
               模型未能稳定抽取条件，以下内容按原文直接检索生成，请人工核对后再使用。
             </AlertDescription>
           </Alert>
         ) : null}
 
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="requirement-goal" className="text-sm font-semibold text-foreground">
-            目标
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="requirement-goal" className="text-[13px] font-medium text-foreground">
+            目标摘要
           </Label>
           <Input
             id="requirement-goal"
             value={requirement.goal}
             disabled={disabled}
             onChange={(event) => onChange({ ...requirement, goal: event.target.value })}
-            className="h-9 rounded-lg"
+            className="h-9 rounded-lg border-hairline bg-card text-[13px]"
           />
         </div>
 
         <div className="grid gap-6 md:grid-cols-2">
           {renderConditions('must', '硬条件', '不满足会被扣掉条件覆盖分')}
-          {renderConditions('should', '偏好条件', '用于重排时加分，不作硬性过滤')}
+          {renderConditions('should', '软偏好', '用于重排加分，不作硬性过滤')}
         </div>
 
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="requirement-exclude" className="text-sm font-semibold text-foreground">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="requirement-exclude" className="text-[13px] font-medium text-foreground">
             排除关键词
           </Label>
           <Input
@@ -217,7 +210,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
               })
             }
             placeholder="多个关键词用逗号分隔"
-            className="h-9 rounded-lg"
+            className="h-9 rounded-lg border-hairline bg-card text-[13px]"
           />
         </div>
       </div>

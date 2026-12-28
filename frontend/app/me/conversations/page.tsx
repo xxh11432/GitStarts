@@ -1,11 +1,9 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowUpRight } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
 import PageHeader from '@/components/page-header';
 import Pagination from '@/components/me/Pagination';
-import { Button } from '@/components/ui/button';
 import { fetchMe, fetchMyConversations } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -27,8 +25,7 @@ export default async function ConversationsPage({
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  const sp = await searchParams;
-  const me = await fetchMe();
+  const [sp, me] = await Promise.all([searchParams, fetchMe()]);
   if (!me) {
     redirect('/login?next=/me/conversations');
   }
@@ -39,57 +36,50 @@ export default async function ConversationsPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        index="08"
-        eyebrow="Conversation history"
-        title="与 AI 的对话"
+        title="会话历史"
         description="会话按账号保存，重新登录后仍可回看。"
         actions={
-          <Button asChild variant="ghost" size="sm" className="rounded-lg">
-            <Link href="/me">返回个人中心</Link>
-          </Button>
+          <Link href="/me" className="text-[13px] font-medium text-muted-foreground hover:text-foreground">
+            ← 返回个人中心
+          </Link>
         }
       />
 
       {data?.items.length ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           {data.items.map((item, index) => (
             <Link
               key={item.id}
               href={`/me/conversations/${item.id}`}
-              className="group flex items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
+              className="surface-card surface-card-hover flex items-center gap-4 px-5 py-4"
             >
-              <span className="pt-0.5 font-mono text-[10px] text-muted-foreground">
+              <span className="font-serif text-[16px] italic text-ink-3">
                 {String(index + 1).padStart(2, '0')}
               </span>
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-[13px] font-medium text-foreground">
+                <h2 className="truncate text-[14px] font-medium text-foreground">
                   {item.title || `会话 #${item.id}`}
                 </h2>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                  {MODE_LABELS[item.mode] ?? item.mode} · {item.messageCount} messages ·{' '}
+                <p className="mt-1 text-[12px] text-ink-3">
+                  {MODE_LABELS[item.mode] ?? item.mode} · {item.messageCount} 条消息 ·{' '}
                   {formatTime(item.updatedAt)}
                 </p>
               </div>
-              {item.ideaId ? (
-                <span className="shrink-0 rounded-full border border-border bg-muted px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
-                  想法 #{item.ideaId}
-                </span>
-              ) : null}
-              <ArrowUpRight
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                aria-hidden
-              />
+              {item.ideaId ? <span className="chip-matte">想法 #{item.ideaId}</span> : null}
             </Link>
           ))}
         </div>
       ) : (
         <EmptyState
           title="还没有会话记录"
-          description="去 01 AI 对话提问，会话会自动保存。"
+          description="去 AI 对话提问，会话会自动保存。"
           action={
-            <Button asChild variant="outline" size="sm" className="rounded-lg">
-              <Link href="/chat">去 AI 对话</Link>
-            </Button>
+            <Link
+              href="/chat"
+              className="btn-obsidian inline-flex h-8 items-center rounded-full px-4 text-[12.5px] font-medium"
+            >
+              去 AI 对话
+            </Link>
           }
         />
       )}

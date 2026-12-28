@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-
 const STORAGE_KEY = 'gitstars-theme';
 
-/** 顶部主题切换：浅色（IDE Light+）与深色（Dark+），默认浅色。 */
+/** 顶部主题切换：浅色（画廊暖纸面）与深色（哑光曜石黑），同步 meta theme-color。 */
 export default function ThemeToggle() {
   const [isDark, setIsDark] = useState(false);
 
@@ -18,6 +16,10 @@ export default function ThemeToggle() {
   function toggle() {
     const next = !isDark;
     document.documentElement.classList.toggle('dark', next);
+    const meta = document.getElementById('meta-theme-color');
+    if (meta) {
+      meta.setAttribute('content', next ? '#0B0C0E' : '#F7F6F2');
+    }
     try {
       localStorage.setItem(STORAGE_KEY, next ? 'dark' : 'light');
     } catch {
@@ -27,17 +29,15 @@ export default function ThemeToggle() {
   }
 
   return (
-    <Button
+    <button
       type="button"
-      variant="ghost"
-      size="icon"
       onClick={toggle}
       aria-label={isDark ? '切换到浅色主题' : '切换到深色主题'}
       aria-pressed={isDark}
       title={isDark ? '切换到浅色主题' : '切换到深色主题'}
-      className="text-muted-foreground hover:text-foreground"
+      className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
     >
       {isDark ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}
-    </Button>
+    </button>
   );
 }

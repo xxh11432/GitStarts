@@ -92,6 +92,19 @@ export interface ReadmeSummary {
   sourceUrl: string;
 }
 
+export interface RepoHistoryPoint {
+  date: string;
+  stars: number;
+  forks: number;
+  openIssues: number;
+}
+
+export interface RepoHistory {
+  fullName: string;
+  days: number;
+  points: RepoHistoryPoint[];
+}
+
 export interface PageResult<T> {
   items: T[];
   total: number;

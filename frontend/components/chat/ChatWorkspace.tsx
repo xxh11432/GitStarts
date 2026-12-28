@@ -1,13 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUp, Check, Copy, Menu, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { Check, Copy, Menu, RotateCcw, Square } from 'lucide-react';
 
 import ChatSidebar from '@/components/chat/ChatSidebar';
 import RepoMiniCard from '@/components/RepoMiniCard';
 import StreamingMarkdown from '@/components/StreamingMarkdown';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import {
   ChatError,
   streamChat,
@@ -35,21 +33,21 @@ interface ChatWorkspaceProps {
   initialConversationId?: number | null;
   initialTitle?: string;
   initialMessages: ChatSeedMessage[];
-  /** 首页带入的问题：进入页面后自动发出 */
   initialQuery?: string;
+  initialQuota?: ChatQuota | null;
 }
 
 const STATUS_TEXT: Record<ChatStage, string> = {
-  thinking: '正在思考…',
-  calling_tool: '正在检索仓库档案…',
-  answering: '正在生成回答…',
+  thinking: '正在分析需求…',
+  calling_tool: '正在检索站内仓库档案…',
+  answering: '正在整理回答…',
 };
 
 const SUGGESTIONS = [
   '帮我找一个可 Docker 自托管的中文知识库',
-  '有没有 MIT 协议、能私有化部署的监控面板？',
-  '适合小团队的本地 AI 笔记工具有哪些？',
-  '推荐几个近期活跃的 Go 语言消息队列',
+  '推荐两个适合练习的 Go 语言后端项目',
+  '有哪些好用的 Claude Code MCP Server？',
+  '适合做毕设的 Spring Boot 全栈项目',
 ];
 
 function mergeRepos(current: ChatRepo[] | undefined, incoming: ChatRepo[]): ChatRepo[] {
@@ -66,7 +64,6 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
-/** 每一轮对话的唯一标识：重试时复用，服务端据此做幂等扣费。 */
 function newTurnId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -81,6 +78,7 @@ export default function ChatWorkspace({
   initialTitle,
   initialMessages,
   initialQuery,
+  initialQuota = null,
 }: ChatWorkspaceProps) {
   const [messages, setMessages] = useState<UiMessage[]>(initialMessages);
   const [input, setInput] = useState('');
@@ -89,7 +87,7 @@ export default function ChatWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(initialTitle ?? null);
   const [activeId, setActiveId] = useState<number | null>(initialConversationId ?? null);
-  const [quota, setQuota] = useState<ChatQuota | null>(null);
+  const [quota, setQuota] = useState<ChatQuota | null>(initialQuota);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [copied, setCopied] = useState<number | null>(null);
 
@@ -98,7 +96,6 @@ export default function ChatWorkspace({
   const turnIdRef = useRef<string | null>(null);
   const conversationIdRef = useRef<number | null>(initialConversationId ?? null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bootedRef = useRef(false);
 
   const updateMessages = (next: UiMessage[]) => {
@@ -206,15 +203,10 @@ export default function ChatWorkspace({
     }
   };
 
-  // 首页带入的问题：进入页面后自动发出一次，随后清掉查询参数，避免刷新重复提问。
   useEffect(() => {
-    if (bootedRef.current) {
-      return;
-    }
+    if (bootedRef.current) return;
     bootedRef.current = true;
-    if (!initialQuery || initialMessages.length > 0) {
-      return;
-    }
+    if (!initialQuery || initialMessages.length > 0) return;
     window.history.replaceState(null, '', '/chat');
     void runTurn(initialQuery, []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,21 +219,10 @@ export default function ChatWorkspace({
     }
   }, [messages]);
 
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-  }, [input]);
-
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = input.trim();
-    if (!text || phase === 'streaming') {
-      return;
-    }
+    if (!text || phase === 'streaming') return;
     setInput('');
     void runTurn(text, messagesRef.current);
   };
@@ -259,15 +240,11 @@ export default function ChatWorkspace({
     while (end > 0 && current[end - 1].role === 'assistant') {
       end -= 1;
     }
-    if (end === 0 || current[end - 1].role !== 'user') {
-      return;
-    }
+    if (end === 0 || current[end - 1].role !== 'user') return;
     const userMessage = current[end - 1];
-    // 已产生输出说明上一轮用户消息已落库，重试时不再重复写入
     const persistUser = current
       .slice(end)
       .every((message) => !message.content && !message.repos?.length);
-    // 复用上一轮的 turnId：服务端账本按同键返回原预留，重试不会二次扣费
     void runTurn(userMessage.content, current.slice(0, end - 1), {
       persistUser,
       turnId: turnIdRef.current ?? undefined,
@@ -295,7 +272,7 @@ export default function ChatWorkspace({
       setCopied(index);
       window.setTimeout(() => setCopied(null), 1500);
     } catch {
-      // 剪贴板不可用时静默失败，不打断对话
+      // 忽略剪贴板不可用
     }
   };
 
@@ -304,12 +281,14 @@ export default function ChatWorkspace({
   const remaining = quota ? (quota.remaining ?? Math.max(quota.limit - quota.used, 0)) : null;
 
   return (
-    <div className="relative flex h-[calc(100dvh-3.5rem)] w-full overflow-hidden bg-background">
-      <aside className="hidden w-[264px] shrink-0 border-r border-border md:block">
+    <div className="relative flex h-[calc(100dvh-60px)] w-full overflow-hidden">
+      <aside className="hidden w-[256px] shrink-0 border-r border-hairline md:block">
         <ChatSidebar
           conversations={conversations}
           activeId={activeId}
           user={user}
+          remaining={remaining}
+          limit={quota?.limit ?? null}
           onNewChat={startNewChat}
         />
       </aside>
@@ -319,14 +298,16 @@ export default function ChatWorkspace({
           <button
             type="button"
             aria-label="关闭会话列表"
-            className="absolute inset-0 bg-foreground/30"
+            className="absolute inset-0 bg-black/35 backdrop-blur-sm"
             onClick={() => setSidebarOpen(false)}
           />
-          <div className="relative z-10 h-full w-[82%] max-w-[300px] border-r border-border shadow-xl">
+          <div className="relative z-10 h-full w-[82%] max-w-[288px] border-r border-hairline bg-card shadow-float">
             <ChatSidebar
               conversations={conversations}
               activeId={activeId}
               user={user}
+              remaining={remaining}
+              limit={quota?.limit ?? null}
               onNewChat={startNewChat}
               onClose={() => setSidebarOpen(false)}
             />
@@ -335,92 +316,90 @@ export default function ChatWorkspace({
       ) : null}
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2 sm:px-4">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="md:hidden"
-            aria-label="打开会话列表"
-            onClick={() => setSidebarOpen(true)}
-          >
-            <Menu className="size-4" aria-hidden />
-          </Button>
-          <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-            {title || '新对话'}
-          </p>
-          {remaining !== null ? (
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-              今日剩余 {remaining} 次
+        <header className="flex h-[50px] shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              className="inline-flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground md:hidden"
+              aria-label="打开会话列表"
+              onClick={() => setSidebarOpen(true)}
+            >
+              <Menu className="size-4" aria-hidden />
+            </button>
+            <span className="truncate text-[13.5px] font-medium text-foreground">
+              {title || '新对话'}
             </span>
-          ) : null}
-          <span className="hidden shrink-0 items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground sm:inline-flex">
-            <span aria-hidden className="size-1.5 bg-primary" />
-            01 / AI 对话
+          </div>
+          <span className="hidden shrink-0 text-[12px] text-ink-3 sm:inline">
+            回答仅引用站内仓库与 README 证据
           </span>
         </header>
 
-        <div ref={scrollRef} className="flex-1 overflow-y-auto" aria-live="polite" aria-busy={streaming}>
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto px-4 py-7 sm:px-6"
+          aria-live="polite"
+          aria-busy={streaming}
+        >
           {messages.length === 0 && !streaming ? (
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center px-5 py-10">
-              <div className="flex flex-col items-start gap-5">
-                <img src="/icon.svg" alt="" width={40} height={40} className="size-10 rounded-lg" />
-                <div>
-                  <h1 className="font-display text-2xl font-semibold text-foreground">
-                    你好，我是 GitStars 助手
-                  </h1>
-                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-                    描述场景或硬条件，我会检索站内仓库档案，给出带证据的候选与取舍，并支持继续追问。
-                    没有依据时会明确写「信息不足」。
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {SUGGESTIONS.map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      type="button"
-                      onClick={() => void runTurn(suggestion, messagesRef.current)}
-                      className="rounded-full border border-border bg-card px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
+            <div className="mx-auto flex min-h-full max-w-[740px] flex-col items-center justify-center py-12 text-center">
+              <h1 className="font-serif text-[28px] font-semibold leading-[1.3] text-foreground">
+                描述你的需求，或者贴一个开源问题
+              </h1>
+              <p className="mt-2.5 max-w-[560px] text-[14px] leading-relaxed text-muted-foreground">
+                我会调用站内仓库检索工具给出带证据的候选建议，缺少依据时会直接说明「信息不足」。
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => void runTurn(suggestion, messagesRef.current)}
+                    className="rounded-full bg-secondary/85 px-3.5 py-1.5 text-[12.5px] text-muted-foreground transition-all hover:bg-card hover:text-foreground hover:shadow-[0_1px_4px_rgba(0,0,0,0.06)]"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
               </div>
             </div>
           ) : (
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 py-8 sm:px-5">
+            <div className="mx-auto flex max-w-[740px] flex-col gap-7">
               {messages.map((message, index) => {
                 if (message.role === 'user') {
                   return (
-                    <div key={index} className="flex justify-end">
-                      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-2.5 text-sm leading-relaxed text-foreground">
-                        {message.content}
-                      </div>
+                    <div
+                      key={index}
+                      className="max-w-[82%] self-end whitespace-pre-wrap break-words rounded-[14px_14px_4px_14px] bg-secondary px-4 py-2.5 text-[14px] leading-[1.65] text-foreground"
+                    >
+                      {message.content}
                     </div>
                   );
                 }
                 const isLast = index === messages.length - 1;
                 return (
-                  <article key={index} className="flex flex-col gap-2.5">
-                    <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                      <span className="inline-flex size-5 items-center justify-center rounded-md bg-primary/10 text-primary">
-                        <Sparkles className="size-3" aria-hidden />
-                      </span>
-                      GitStars
-                      {message.stopped ? <span>· 已停止</span> : null}
+                  <article key={index} className="flex flex-col gap-3">
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-muted-foreground">
+                      <img
+                        src="/icon.svg"
+                        alt=""
+                        width={16}
+                        height={16}
+                        className="size-4 rounded-[4px]"
+                      />
+                      <span translate="no">GitStars</span>
+                      {message.stopped ? <span className="font-normal text-ink-3">· 已停止</span> : null}
                     </div>
 
                     {message.content ? (
                       <StreamingMarkdown content={message.content} />
                     ) : streaming && isLast ? (
-                      <p className="animate-pulse font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+                      <p className="animate-pulse text-[13px] text-ink-3">
                         {STATUS_TEXT[status ?? 'thinking']}
                       </p>
                     ) : null}
 
                     {message.repos && message.repos.length > 0 ? (
-                      <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="mt-1 grid gap-3 sm:grid-cols-2">
                         {message.repos.map((repo) => (
                           <RepoMiniCard key={repo.fullName} repo={repo} />
                         ))}
@@ -429,20 +408,24 @@ export default function ChatWorkspace({
 
                     {message.content && !streaming ? (
                       <div className="flex items-center gap-1">
-                        <Button
+                        <button
                           type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-muted-foreground"
                           aria-label="复制回答"
                           onClick={() => void copyAnswer(index, message.content)}
+                          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-ink-3 transition-colors hover:bg-secondary hover:text-foreground"
                         >
                           {copied === index ? (
-                            <Check className="size-3.5" aria-hidden />
+                            <>
+                              <Check className="size-3.5 text-success" aria-hidden />
+                              已复制
+                            </>
                           ) : (
-                            <Copy className="size-3.5" aria-hidden />
+                            <>
+                              <Copy className="size-3.5" aria-hidden />
+                              复制
+                            </>
                           )}
-                        </Button>
+                        </button>
                       </div>
                     ) : null}
                   </article>
@@ -452,68 +435,65 @@ export default function ChatWorkspace({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-border bg-background px-4 pb-3 pt-3 sm:px-5">
+        <div className="shrink-0 px-4 pb-4 pt-2 sm:px-6">
           {error ? (
-            <div className="mx-auto mb-2 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
-              <p className="text-xs text-destructive">{error}</p>
+            <div className="mx-auto mb-2.5 flex max-w-[740px] flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 py-2.5">
+              <p className="text-[12.5px] text-destructive">{error}</p>
               {canRetry ? (
-                <Button type="button" variant="outline" size="sm" onClick={retry}>
-                  <RotateCcw className="size-3.5" data-icon="inline-start" />
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-hairline bg-card px-2.5 text-[12px] font-medium text-foreground hover:bg-secondary"
+                >
+                  <RotateCcw className="size-3" aria-hidden />
                   重试
-                </Button>
+                </button>
               ) : null}
             </div>
           ) : null}
 
-          <form onSubmit={submit} className="mx-auto w-full max-w-3xl">
-            <div className="rounded-[1.6rem] border border-border bg-card p-2 shadow-hard transition-colors focus-within:border-primary/60">
-              <Textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                rows={1}
-                maxLength={4000}
-                placeholder="描述你的场景或硬条件…"
-                aria-label="输入问题"
-                className="max-h-40 min-h-[44px] resize-none rounded-lg border-0 bg-transparent px-2.5 py-2 text-sm shadow-none placeholder:text-muted-foreground focus-visible:ring-0"
-              />
-              <div className="flex items-center justify-between gap-2 px-1">
-                <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
-                  Enter 发送 · Shift + Enter 换行
-                </p>
-                {streaming ? (
-                  <Button
-                    type="button"
-                    size="icon"
-                    className="size-8 rounded-full"
-                    onClick={stop}
-                    aria-label="停止生成"
-                  >
-                    <Square className="size-3.5" aria-hidden />
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    size="icon"
-                    className="size-8 rounded-full"
-                    disabled={!input.trim()}
-                    aria-label="发送"
-                  >
-                    <ArrowUp className="size-4" aria-hidden />
-                  </Button>
-                )}
-              </div>
-            </div>
+          <form
+            onSubmit={submit}
+            className="composer-box mx-auto flex max-w-[740px] items-end gap-2.5 rounded-[14px] py-2 pl-4 pr-2.5"
+          >
+            <textarea
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              rows={1}
+              maxLength={4000}
+              placeholder="继续追问部署细节、许可差异或切换技术栈…"
+              aria-label="输入问题"
+              className="field-sizing-content min-h-[34px] max-h-[140px] flex-1 resize-none border-0 bg-transparent py-1.5 text-[14px] leading-[1.55] text-foreground outline-none placeholder:text-ink-3"
+            />
+            {streaming ? (
+              <button
+                type="button"
+                onClick={stop}
+                aria-label="停止生成"
+                className="inline-flex h-[32px] shrink-0 items-center gap-1 rounded-full border border-hairline bg-card px-3.5 text-[12.5px] font-medium text-foreground hover:bg-secondary"
+              >
+                <Square className="size-3 fill-current" aria-hidden />
+                停止
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                className="btn-obsidian inline-flex h-[32px] shrink-0 items-center rounded-full px-4 text-[12.5px] font-medium disabled:opacity-40"
+              >
+                发送
+              </button>
+            )}
           </form>
 
-          <p className="mx-auto mt-2 max-w-3xl text-center font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground">
-            内容由 AI 生成 · 许可证与部署方式请以仓库原文为准
+          <p className="mx-auto mt-2 max-w-[740px] text-center text-[11.5px] text-ink-3">
+            Enter 发送 · Shift + Enter 换行 · 许可证与部署参数请以仓库原文为准
           </p>
         </div>
       </section>

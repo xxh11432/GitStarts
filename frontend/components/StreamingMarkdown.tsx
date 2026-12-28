@@ -9,7 +9,7 @@ export default function StreamingMarkdown({ content }: { content: string }) {
     return null;
   }
   return (
-    <div className="flex flex-col gap-2 break-words text-sm leading-relaxed text-foreground">
+    <div className="flex flex-col gap-2.5 break-words text-[14.5px] leading-[1.78] text-foreground">
       {renderBlocks(content)}
     </div>
   );
@@ -31,7 +31,10 @@ function renderInline(text: string, prefix: string): ReactNode[] {
     const key = `${prefix}-${index}`;
     if (match[1]) {
       nodes.push(
-        <code key={key} className="bg-muted px-1 py-0.5 font-mono text-[0.85em] text-foreground">
+        <code
+          key={key}
+          className="rounded-[5px] bg-secondary px-1.5 py-0.5 font-mono text-[12.5px] text-foreground"
+        >
           {match[1].slice(1, -1)}
         </code>,
       );
@@ -49,7 +52,7 @@ function renderInline(text: string, prefix: string): ReactNode[] {
           href={match[4]}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-primary underline-offset-2 hover:underline"
+          className="font-medium text-gold underline decoration-gold/40 underline-offset-4 hover:decoration-gold"
         >
           {label}
         </a>,

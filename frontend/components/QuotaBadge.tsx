@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
@@ -13,79 +13,126 @@ function ratio(view: QuotaView): number {
   return Math.min(100, Math.round((view.used / view.limit) * 100));
 }
 
-function QuotaRow({ label, view }: { label: string; view: QuotaView }) {
+let inFlightQuota: Promise<Quota> | null = null;
+let lastFetchedAt = 0;
+
+function loadQuota(): Promise<Quota> {
+  if (inFlightQuota) {
+    return inFlightQuota;
+  }
+  inFlightQuota = fetch('/api/quota', { credentials: 'include', cache: 'no-store' })
+    .then((res) => {
+      if (!res.ok) {
+        throw new Error(String(res.status));
+      }
+      lastFetchedAt = Date.now();
+      return res.json() as Promise<Quota>;
+    })
+    .finally(() => {
+      inFlightQuota = null;
+    });
+  return inFlightQuota;
+}
+
+function QuotaBar({ label, view, compact }: { label: string; view: QuotaView; compact?: boolean }) {
   const percent = ratio(view);
   const nearLimit = percent >= 80;
   return (
-    <div>
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[13px] text-muted-foreground">{label}</span>
-        <span className="font-mono text-[11px] tabular-nums text-foreground">
-          {view.used}
-          <span className="text-muted-foreground"> / {view.limit}</span>
+    <div className={compact ? 'min-w-[110px]' : undefined}>
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="text-ink-3">{label}</span>
+        <span className="font-mono font-medium tabular-nums text-foreground">
+          {view.used} / {view.limit}
         </span>
       </div>
       <Progress
         value={percent}
         className={cn(
-          'mt-2 h-1.5 rounded-lg bg-muted',
-          nearLimit && '[&>div]:bg-destructive',
+          'mt-1.5 h-1 rounded-full bg-secondary',
+          nearLimit ? '[&>div]:bg-destructive' : '[&>div]:bg-foreground',
         )}
       />
     </div>
   );
 }
 
-export default function QuotaBadge({ initial }: { initial?: Quota }) {
+export default function QuotaBadge({
+  initial,
+  variant = 'card',
+}: {
+  initial?: Quota;
+  variant?: 'card' | 'inline';
+}) {
   const [quota, setQuota] = useState<Quota | undefined>(initial);
   const [error, setError] = useState<string | null>(null);
+  const hasInitialRef = useRef(Boolean(initial));
 
   useEffect(() => {
     let active = true;
-    fetch('/api/quota', { credentials: 'include', cache: 'no-store' })
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(String(res.status));
-        }
-        return res.json() as Promise<Quota>;
-      })
-      .then((data) => {
-        if (active) {
-          setQuota(data);
-          setError(null);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setError('配额获取失败，请刷新页面');
-        }
-      });
+
+    const refresh = () => {
+      loadQuota()
+        .then((data) => {
+          if (active) {
+            setQuota(data);
+            setError(null);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setError('额度获取失败');
+          }
+        });
+    };
+
+    // 服务端已注入初始额度时跳过首屏重复拉取，仅在切回页面且超过 30 秒时静默刷新
+    if (!hasInitialRef.current) {
+      refresh();
+    } else {
+      lastFetchedAt = Date.now();
+    }
+
+    const onFocus = () => {
+      if (Date.now() - lastFetchedAt > 30_000) {
+        refresh();
+      }
+    };
+    window.addEventListener('focus', onFocus);
     return () => {
       active = false;
+      window.removeEventListener('focus', onFocus);
     };
   }, []);
 
   if (!quota) {
     return (
-      <div className="rounded-xl border border-border bg-card px-4 py-4 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-        {error ?? '读取配额中…'}
+      <div className="text-[12.5px] text-ink-3">
+        {error ?? '读取今日额度中…'}
       </div>
     );
   }
 
+  if (variant === 'inline') {
+    const chatRemaining = Math.max(0, quota.chat.limit - quota.chat.used);
+    const cmpRemaining = Math.max(0, quota.compare.limit - quota.compare.used);
+    return (
+      <p className="text-[12.5px] text-ink-3 whitespace-nowrap">
+        今日剩余：对话{' '}
+        <strong className="font-mono font-medium tabular-nums text-foreground">
+          {chatRemaining}/{quota.chat.limit}
+        </strong>
+        {' · '}对比{' '}
+        <strong className="font-mono font-medium tabular-nums text-foreground">
+          {cmpRemaining}/{quota.compare.limit}
+        </strong>
+      </p>
+    );
+  }
+
   return (
-    <section className="rounded-xl border border-border bg-card p-4">
-      <div className="mb-4 flex items-baseline justify-between gap-2 border-b border-border pb-2">
-        <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-          Quota / 今日额度
-        </h2>
-        <span className="font-mono text-[10px] text-muted-foreground">00:00 重置</span>
-      </div>
-      <div className="flex flex-col gap-4">
-        <QuotaRow label="AI 对话" view={quota.chat} />
-        <QuotaRow label="深度对比" view={quota.compare} />
-      </div>
-      {error ? <p className="mt-3 text-[11px] text-destructive">{error}</p> : null}
-    </section>
+    <div className="flex flex-wrap gap-6">
+      <QuotaBar label="AI 对话已用" view={quota.chat} compact />
+      <QuotaBar label="深度对比已用" view={quota.compare} compact />
+    </div>
   );
 }

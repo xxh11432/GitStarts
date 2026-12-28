@@ -1,15 +1,13 @@
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
 
 import EmptyState from '@/components/empty-state';
 import PageHeader from '@/components/page-header';
 import RankRow from '@/components/rank-row';
 import TagCloud, { type RankTag } from '@/components/rank/tag-cloud';
-import { Button } from '@/components/ui/button';
 import { fetchMeta, fetchRank, type RankType } from '@/lib/api';
 import { deltaNote, formatStarDelta } from '@/lib/labels';
 import { hasCatalog } from '@/lib/repo-query';
-import type { FacetItem } from '@/lib/types';
+import type { FacetItem, Repo } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -17,14 +15,14 @@ export const dynamic = 'force-dynamic';
 type RankTab = { key: RankType; label: string; hint: string };
 
 const CATALOG_TABS: RankTab[] = [
-  { key: 'learn_agent', label: 'Agent 可学', hint: '从 Agent、工具调用和 RAG 实战入手，按可学习度排序，同分时优先看增速和 Star 数。' },
-  { key: 'learn_backend', label: '后端可学', hint: '按可学习度推荐后端项目，评分考虑本地运行条件、代码规模、文档和测试。' },
-  { key: 'learn_fullstack', label: '全栈可学', hint: '按可学习度推荐前后端完整项目，可在详情页查看本地运行准备清单。' },
-  { key: 'skill_hot', label: '热门 Skill', hint: '技能包、单技能、MCP 和编程工作流按综合增速排序，同分时优先看 Star 数。' },
-  { key: 'trending_weekly', label: '本周热榜', hint: '按近 7 天 Star 增量展示前 20 名，包含 2025 年以来的前沿高星项目。' },
-  { key: 'trending_monthly', label: '本月热榜', hint: '按近 30 天 Star 增量展示前 30 名，包含 2025 年以来的前沿高星项目。' },
-  { key: 'frontier', label: '前沿高星', hint: '2025 年以来创建、收录前 30 天有推送的高星爆款，按累计 Star 排序，同分时优先看近 7 天净增量和最近推送。' },
-  { key: 'frontier_growth', label: '前沿增速', hint: '按近 7 天和 30 天的 Star 综合增速排序。快照不足的时段按仓龄和累计 Star 估算。' },
+  { key: 'learn_agent', label: 'Agent 可学', hint: '按可学习度排序，优先推荐本地易跑通、结构清晰的 Agent 与 RAG 实战项目。' },
+  { key: 'learn_backend', label: '后端可学', hint: '覆盖 Spring Boot、Go 微服务与工程规范，适合系统性阅读与毕设参考。' },
+  { key: 'learn_fullstack', label: '全栈可学', hint: '前后端完整闭环、带 Docker Compose 编排的现代 Web 应用。' },
+  { key: 'skill_hot', label: '热门 Skill', hint: '按综合增速排序的技能包、单技能、MCP Server 与编程工作流。' },
+  { key: 'trending_weekly', label: '本周热榜', hint: '按近 7 天 Star 净增量展示前 20 名，包含近期前沿高星项目。' },
+  { key: 'trending_monthly', label: '本月热榜', hint: '按近 30 天 Star 净增量展示前 30 名，包含近期前沿高星项目。' },
+  { key: 'frontier', label: '前沿高星', hint: '2025 年以来创建、收录前 30 天有推送的高星爆款，按累计 Star 排序。' },
+  { key: 'frontier_growth', label: '前沿增速', hint: '按近 7 天和 30 天的 Star 综合增速排序；快照不足的时段按仓龄估算。' },
 ];
 
 const LEGACY_TABS: RankTab[] = [
@@ -35,31 +33,28 @@ const LEGACY_TABS: RankTab[] = [
   { key: 'new', label: '新晋榜', hint: '按创建时间排序，发现刚出现的项目。' },
 ];
 
-// V2 仍接受旧链接，但 total / weekly / monthly 可能已切换排序口径。
 function legacyTab(type: string, catalog: boolean): RankTab | undefined {
   const tab = LEGACY_TABS.find((item) => item.key === type);
   if (!catalog || !tab) return tab;
   if (type === 'total') return { key: 'total', label: '项目总榜', hint: '按当前目录的默认榜单顺序展示。' };
   if (type === 'weekly' || type === 'monthly') {
     const weekly = type === 'weekly';
-    return { key: type, label: weekly ? '周榜' : '月榜',
-      hint: `优先参考近 ${weekly ? 7 : 30} 天 Star 增量，快照不足时可能参考估算值或活跃度。` };
+    return {
+      key: type,
+      label: weekly ? '周榜' : '月榜',
+      hint: `优先参考近 ${weekly ? 7 : 30} 天 Star 增量，快照不足时可能参考估算值或活跃度。`,
+    };
   }
   return tab;
 }
 
 function tabHref(type: RankType, language?: string, topic?: string): string {
   const qs = new URLSearchParams({ type });
-  if (language) {
-    qs.set('language', language);
-  }
-  if (topic) {
-    qs.set('topic', topic);
-  }
+  if (language) qs.set('language', language);
+  if (topic) qs.set('topic', topic);
   return `/rank?${qs.toString()}`;
 }
 
-/** 合并语言与主题标签；同名时保留语言标签，避免重复。 */
 function buildTags(languages: FacetItem[], topics: FacetItem[]): RankTag[] {
   const languageNames = new Set(languages.map((item) => item.name.toLowerCase()));
   return [
@@ -67,7 +62,7 @@ function buildTags(languages: FacetItem[], topics: FacetItem[]): RankTag[] {
     ...topics
       .filter((item) => !languageNames.has(item.name.toLowerCase()))
       .map((item) => ({ ...item, kind: 'topic' as const })),
-  ].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  ].toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 export default async function RankPage({
@@ -83,99 +78,133 @@ export default async function RankPage({
   const language = typeof sp.language === 'string' && sp.language ? sp.language : undefined;
   const topic = typeof sp.topic === 'string' && sp.topic ? sp.topic : undefined;
 
-  let items;
-  let unavailable = false;
-  try {
-    const limit = current.key.startsWith('frontier') ? 100 : current.key === 'trending_weekly' ? 20 : 30;
-    items = (await fetchRank(current.key, language, limit, topic)).slice(0, limit);
-  } catch {
-    unavailable = true;
+  const limit = current.key.startsWith('frontier') ? 100 : current.key === 'trending_weekly' ? 20 : 30;
+  const shouldLoadFrontier = current.key.startsWith('trending_');
+
+  // 并行拉取主榜单与榜外前沿高星，消除串行等待
+  const [primaryResult, frontierList] = await Promise.all([
+    fetchRank(current.key, language, limit, topic)
+      .then((rows) => ({ ok: true as const, rows: rows.slice(0, limit) }))
+      .catch(() => ({ ok: false as const, rows: [] as Repo[] })),
+    shouldLoadFrontier ? fetchRank('frontier', language, 9, topic).catch(() => [] as Repo[]) : Promise.resolve([] as Repo[]),
+  ]);
+
+  let items = primaryResult.rows;
+  let unavailable = !primaryResult.ok;
+  if (unavailable) {
     items = current.key === 'total' ? [] : await fetchRank('total', language, 30, topic).catch(() => []);
     current = legacyTab('total', catalog) ?? LEGACY_TABS[0];
   }
+
   const type = current.key;
   const visibleTabs = tabs.some((tab) => tab.key === type) ? tabs : [...tabs, current];
   const monthly = type === 'trending_monthly' || type === 'monthly';
-  // Keep the hot board strictly ordered by its own window. Show other high-star projects separately.
-  const highlights = type.startsWith('trending_') && !unavailable
-    ? (await fetchRank('frontier', language, 9, topic).catch(() => []))
-      .filter((repo) => repo.poolType === 'frontier' && !items.some((item) => item.id === repo.id))
-    : [];
+  const highlights =
+    shouldLoadFrontier && !unavailable
+      ? frontierList.filter(
+          (repo) => repo.poolType === 'frontier' && !items.some((item) => item.id === repo.id),
+        )
+      : [];
   const note = deltaNote(items, undefined, meta.snapshotDate);
   const tags = buildTags(meta.languages, meta.topics);
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        index="03"
-        eyebrow="Leaderboards"
         title="开源项目排行榜"
-        description={catalog ? '挑选适合本地实战的项目，发现热门 Skill 和 MCP。可按语言或主题缩小范围。' : '按 Star、近期活跃度与创建时间浏览仓库，可按语言或主题筛选。'}
-        meta={
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-            {items.length} entries · updated from public GitHub metadata
-          </p>
+        description={
+          catalog
+            ? '按可学习度、Skill 热度与近期星标净增分类，支持按语言筛选并一键加入对比。'
+            : '按 Star、近期活跃度与创建时间浏览仓库，可按语言或主题筛选。'
         }
         actions={
-          <Button asChild variant="outline" size="sm" className="rounded-lg">
-            <Link href={catalog ? '/repos?pool=all' : '/repos'}>
-              浏览全部档案
-              <ArrowUpRight className="size-3.5" data-icon="inline-end" />
-            </Link>
-          </Button>
+          meta.snapshotDate ? (
+            <span className="text-[12.5px] text-ink-3">
+              快照日期{' '}
+              <strong className="font-mono font-medium text-foreground">{meta.snapshotDate}</strong>
+            </span>
+          ) : null
         }
       />
 
-      <section className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card p-1.5">
+      {/* 下划线 Tab 栏 */}
+      <div
+        role="tablist"
+        aria-label="榜单分类"
+        className="flex items-center gap-1.5 overflow-x-auto border-b border-hairline"
+      >
         {visibleTabs.map((tab) => {
           const active = tab.key === type;
           return (
             <Link
               key={tab.key}
+              role="tab"
+              aria-selected={active}
               href={tabHref(tab.key, language, topic)}
-              aria-current={active ? 'page' : undefined}
               className={cn(
-                'rounded-lg px-3 py-1.5 text-[13px] transition-colors',
-                active
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+                'relative shrink-0 whitespace-nowrap px-3 pb-3 pt-2 text-[13.5px] font-medium transition-colors',
+                active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {tab.label}
+              {active ? (
+                <span
+                  aria-hidden
+                  className="absolute bottom-[-1px] left-2 right-2 h-[2px] rounded-t-sm bg-foreground"
+                />
+              ) : null}
             </Link>
           );
         })}
-        <div className="w-full border-t border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-          {unavailable ? <p>当前榜单暂不可用，已尝试加载总榜。</p> : null}
+      </div>
+
+      {/* 榜单说明与语言/主题筛选 */}
+      <div className="flex flex-col gap-4">
+        <div className="text-[13px] leading-relaxed text-muted-foreground">
+          {unavailable ? <p className="text-destructive">当前榜单暂不可用，已尝试加载总榜。</p> : null}
           <p>{current.hint}</p>
-          {note ? <p>{note}</p> : null}
+          {note ? <p className="mt-0.5 text-[12px] text-ink-3">{note}</p> : null}
         </div>
-      </section>
+        <TagCloud
+          tags={tags}
+          type={type}
+          selectedLanguage={language}
+          selectedTopic={topic}
+        />
+      </div>
 
-      <TagCloud
-        tags={tags}
-        type={type}
-        selectedLanguage={language}
-        selectedTopic={topic}
-      />
-
-      {highlights.length ? (
-        <aside className="rounded-xl border border-border bg-card p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">2025+ 高星爆款</h2>
-            <Link href={tabHref('frontier', language, topic)} className="text-xs text-primary hover:underline">
-              本期榜外 · 按累计 Star 查看
+      {highlights.length > 0 ? (
+        <aside className="surface-card flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[13.5px] font-semibold text-foreground">本期榜外 · 前沿高星</h2>
+            <Link
+              href={tabHref('frontier', language, topic)}
+              className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-gold"
+            >
+              按累计 Star 查看 →
             </Link>
           </div>
           <div className="flex flex-wrap gap-2">
             {highlights.map((repo) => {
               const delta = formatStarDelta(repo, monthly);
               return (
-                <Link key={repo.id} href={'/repos/' + repo.fullName}
-                  className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs hover:bg-accent">
-                  <span className="break-all font-medium">{repo.fullName}</span>
-                  <span className="tabular-nums text-muted-foreground">{repo.stars.toLocaleString('zh-CN')} ★</span>
-                  {delta ? <span className="text-primary">{delta}{repo.deltaSource === 'estimated' ? '（估）' : ''}</span> : null}
+                <Link
+                  key={repo.id}
+                  href={`/repos/${repo.fullName}`}
+                  className="inline-flex flex-wrap items-center gap-2 rounded-lg bg-secondary px-3 py-1.5 text-[12px] transition-colors hover:bg-accent"
+                >
+                  <span translate="no" className="font-mono font-medium text-foreground">
+                    {repo.fullName}
+                  </span>
+                  <span className="font-mono tabular-nums text-ink-3">
+                    {repo.stars.toLocaleString('zh-CN')} ★
+                  </span>
+                  {delta ? (
+                    <span className="font-mono text-success">
+                      {delta}
+                      {repo.deltaSource === 'estimated' ? '（估）' : ''}
+                    </span>
+                  ) : null}
                 </Link>
               );
             })}
@@ -185,49 +214,50 @@ export default async function RankPage({
 
       {items.length === 0 ? (
         <EmptyState
-          title="暂无榜单数据"
-          description="等待采集任务完成后，这里会出现按指标排序的仓库。"
+          title="暂无上榜项目"
+          description="该筛选条件下暂时没有上榜仓库，可清除语言或主题筛选后查看完整榜单。"
           action={
             language || topic ? (
-              <Button asChild variant="outline" size="sm" className="rounded-lg">
-                <Link href={tabHref(type)}>清除筛选</Link>
-              </Button>
+              <Link
+                href={tabHref(type)}
+                className="inline-flex h-8 items-center rounded-lg border border-hairline bg-card px-3.5 text-[12.5px] font-medium text-foreground hover:bg-secondary"
+              >
+                清除筛选
+              </Link>
             ) : null
           }
         />
       ) : (
-        <section className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-2">
-            <h2 className="text-section font-semibold text-foreground">{current.label}</h2>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-              {language || topic ? (
-                <span className="rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-primary">
-                  {language || topic}
-                </span>
-              ) : null}
-              <span>共 {items.length} 个项目</span>
-            </div>
-          </div>
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
-            {items.map((repo, index) => (
-              <RankRow key={repo.id} repo={repo} rank={index + 1} monthly={monthly} />
-            ))}
-          </div>
-        </section>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-hairline-strong text-[12px] font-medium text-ink-3">
+                <th className="w-12 py-2.5 pl-1.5 pr-3 font-medium">排名</th>
+                <th className="py-2.5 px-3 font-medium">仓库</th>
+                <th className="hidden w-[116px] py-2.5 px-3 font-medium md:table-cell">语言</th>
+                <th className="hidden w-[118px] py-2.5 px-3 font-medium lg:table-cell">许可</th>
+                <th className="w-[102px] py-2.5 px-3 text-right font-medium">累计 Star</th>
+                <th className="w-[114px] py-2.5 px-3 text-right font-medium">
+                  {monthly ? '近 30 天' : '近 7 天'}
+                </th>
+                <th className="w-[90px] py-2.5 pl-3 pr-1.5 text-right font-medium">对比</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((repo, index) => (
+                <RankRow key={repo.id} repo={repo} rank={index + 1} monthly={monthly} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
-      <section className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
-        <p className="max-w-2xl text-[11px] leading-relaxed text-muted-foreground">
-          榜单依据公开 GitHub 数据生成。开始实战前，请查看仓库的运行说明、许可和维护情况。
-        </p>
-        <Link
-          href="/match"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-primary/70"
-        >
-          用需求找仓库
-          <ArrowUpRight className="size-4" aria-hidden />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-5 text-[12.5px] text-ink-3">
+        <p>榜单依据公开 GitHub 数据生成。开始实战前，请查看仓库的运行说明、许可和维护情况。</p>
+        <Link href="/match" className="font-medium text-muted-foreground transition-colors hover:text-gold">
+          用自然语言匹配 →
         </Link>
-      </section>
+      </div>
     </div>
   );
 }

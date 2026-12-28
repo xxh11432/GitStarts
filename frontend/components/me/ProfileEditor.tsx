@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { saveProfile } from '@/lib/me';
 import type { Profile } from '@/lib/types';
@@ -12,14 +11,12 @@ import type { Profile } from '@/lib/types';
 function TagField({
   id,
   label,
-  hint,
   placeholder,
   values,
   onChange,
 }: {
   id: string;
   label: string;
-  hint: string;
   placeholder: string;
   values: string[];
   onChange: (values: string[]) => void;
@@ -44,28 +41,23 @@ function TagField({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <Label htmlFor={id} className="text-[13px] font-medium text-foreground">
-          {label}
-        </Label>
-        <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-muted-foreground">
-          {hint}
-        </span>
-      </div>
-      <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 focus-within:border-primary">
+      <Label htmlFor={id} className="text-[12.5px] font-medium text-ink-3">
+        {label}
+      </Label>
+      <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-lg border border-hairline bg-background px-2.5 py-1.5 focus-within:border-foreground">
         {values.map((value) => (
           <span
             key={value}
-            className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-1.5 py-0.5 font-mono text-[10px] text-primary"
+            className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-[12px] text-foreground"
           >
             {value}
             <button
               type="button"
               onClick={() => remove(value)}
               aria-label={`移除 ${value}`}
-              className="text-primary/70 hover:text-primary"
+              className="text-ink-3 hover:text-destructive"
             >
-              <X className="size-2.5" aria-hidden />
+              <X className="size-3" aria-hidden />
             </button>
           </span>
         ))}
@@ -84,7 +76,7 @@ function TagField({
           onBlur={commit}
           placeholder={placeholder}
           aria-label={label}
-          className="min-w-[100px] flex-1 bg-transparent px-1 py-0.5 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+          className="min-w-[100px] flex-1 bg-transparent px-1 py-0.5 text-[13px] text-foreground outline-none placeholder:text-ink-3"
         />
       </div>
     </div>
@@ -116,53 +108,47 @@ export default function ProfileEditor({ initial }: { initial: Profile }) {
   };
 
   return (
-    <section className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-        <div>
-          <h2 className="font-mono text-[10px] uppercase tracking-[0.16em] text-foreground">
-            Profile / 技能与偏好
-          </h2>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            用于个性化推荐位，仅自己可见；输入后按回车或逗号添加。
-          </p>
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h2 className="font-serif text-[20px] font-semibold text-foreground">技术画像偏好</h2>
+          <span className="text-[12.5px] text-ink-3">仅自己可见；输入后按回车或逗号添加</span>
         </div>
-        <Button type="button" size="sm" onClick={submit} disabled={busy} className="rounded-lg">
+        <button
+          type="button"
+          onClick={submit}
+          disabled={busy}
+          className="btn-obsidian inline-flex h-[32px] items-center rounded-full px-4 text-[12.5px] font-medium disabled:opacity-45"
+        >
           {busy ? '保存中…' : '保存画像'}
-        </Button>
+        </button>
       </div>
-      <div className="grid gap-4 p-4 md:grid-cols-3">
+
+      <div className="surface-card grid gap-4 p-5 md:grid-cols-3">
         <TagField
           id="profile-skills"
-          label="技能"
-          hint="Java / TypeScript"
-          placeholder="添加技能"
+          label="常用技术栈"
+          placeholder="如 Java、TypeScript"
           values={skills}
           onChange={setSkills}
         />
         <TagField
           id="profile-interests"
-          label="兴趣"
-          hint="知识库 / Agent"
-          placeholder="添加兴趣"
+          label="关注方向"
+          placeholder="如 RAG 检索、Agent"
           values={interests}
           onChange={setInterests}
         />
         <TagField
           id="profile-preferences"
-          label="偏好"
-          hint="中文文档 / 轻量部署"
-          placeholder="添加偏好"
+          label="选型偏好"
+          placeholder="如 中文文档、轻量部署"
           values={preferences}
           onChange={setPreferences}
         />
       </div>
-      {message ? <p className="px-4 pb-3 text-[11px] text-primary">{message}</p> : null}
-      {error ? <p className="px-4 pb-3 text-[11px] text-destructive">{error}</p> : null}
-      {initial.updatedAt ? (
-        <p className="border-t border-border px-4 py-2 font-mono text-[9px] uppercase tracking-[0.1em] text-muted-foreground">
-          上次保存 {initial.updatedAt.slice(0, 16).replace('T', ' ')}
-        </p>
-      ) : null}
+      {message ? <p className="text-[12.5px] text-success">{message}</p> : null}
+      {error ? <p className="text-[12.5px] text-destructive">{error}</p> : null}
     </section>
   );
 }
