@@ -34,7 +34,8 @@ public class RepoBm25Index {
     private static final double B = 0.75;
     private static final int NAME_WEIGHT = 3;
     private static final int TOPIC_WEIGHT = 2;
-    private static final long TTL_MILLIS = Duration.ofMinutes(5).toMillis();
+    // Catalog V2 定时刷新后主动 invalidate()，延长兜底 TTL 以减少双快照重建频率。
+    private static final long TTL_MILLIS = Duration.ofMinutes(60).toMillis();
     private static final Set<String> STOP_WORDS = Set.of(
             "the", "a", "an", "and", "or", "of", "for", "with", "to", "in", "on", "by",
             "is", "are", "be", "can", "that", "this", "from", "your", "you", "not", "all",

@@ -1,5 +1,10 @@
 server:
   port: 8080
+  tomcat:
+    threads:
+      max: ${TOMCAT_MAX_THREADS:24}
+      min-spare: ${TOMCAT_MIN_SPARE_THREADS:4}
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:100}
   servlet:
     context-path: /api
     session:
@@ -39,6 +44,8 @@ spring:
       # 健康检查需要快速失败，避免连接池耗尽时 /health 长时间挂起
       connection-timeout: 3000
       validation-timeout: 1000
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:6}
+      minimum-idle: ${HIKARI_MIN_IDLE:2}
   data:
     redis:
       host: localhost

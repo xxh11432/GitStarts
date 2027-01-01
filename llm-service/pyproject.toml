@@ -14,12 +14,17 @@ dependencies = [
     # infra
     "redis==8.1.0",
     "qdrant-client==1.20.0",
-    "fastembed==0.9.0",
     "apscheduler==3.11.3",
     # AI orchestration (versions pinned, upgrade only after eval regression)
     "langgraph==1.2.17",
     "langchain-openai==1.7.2",
     "openai==3.37.0",
+]
+
+[project.optional-dependencies]
+# 本地离线 embedding 才需要（含 onnxruntime 和 Pillow，NumPy 仍是 qdrant-client 的必需依赖）
+local-embed = [
+    "fastembed==0.9.0",
 ]
 
 [dependency-groups]

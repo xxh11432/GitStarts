@@ -14,17 +14,23 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MALLOC_ARENA_MAX: "2"
       TZ: Asia/Shanghai
-    # 2 GB 档：关闭 performance_schema、缩小 buffer pool 与临时表，常驻约 250-280 MB
+    # 仅适用于无需复制和基于 binlog 的时间点恢复的单机部署。
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       - --performance-schema=OFF
+      - --disable-log-bin
       - --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL_SIZE:-64M}
       - --innodb-buffer-pool-instances=1
-      - --innodb-log-buffer-size=8M
-      - --max-connections=50
-      - --table-open-cache=64
+      - --innodb-log-buffer-size=4M
+      - --innodb-redo-log-capacity=32M
+      - --max-connections=30
+      - --table-open-cache=128
+      - --table-definition-cache=400
+      - --key-buffer-size=1M
+      - --temptable-max-ram=16M
       - --tmp-table-size=16M
       - --max-heap-table-size=16M
       - --thread-cache-size=8
@@ -37,9 +43,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    # 288m 才装得下 buffer pool 与连接开销；swap 配额只留 48m，避免工作集整体被换出
-    mem_limit: ${MYSQL_MEM_LIMIT:-288m}
-    memswap_limit: 336m
+    # 256m 装得下 buffer pool 与连接开销；swap 配额留 64m 兜底
+    mem_limit: ${MYSQL_MEM_LIMIT:-256m}
+    memswap_limit: 320m
     logging: *default-logging
 
   redis:
@@ -104,6 +110,11 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      TOMCAT_MAX_THREADS: ${TOMCAT_MAX_THREADS:-24}
+      TOMCAT_MIN_SPARE_THREADS: ${TOMCAT_MIN_SPARE_THREADS:-4}
+      TOMCAT_MAX_CONNECTIONS: ${TOMCAT_MAX_CONNECTIONS:-100}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-6}
+      HIKARI_MIN_IDLE: ${HIKARI_MIN_IDLE:-2}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
@@ -160,9 +171,9 @@ services:
       OPS_P95_MATCH_MS: ${OPS_P95_MATCH_MS:-30000}
       OPS_P95_COMPARE_MS: ${OPS_P95_COMPARE_MS:-180000}
       OPS_METRICS_RETENTION_DAYS: ${OPS_METRICS_RETENTION_DAYS:-180}
-      # 2 GB 档 JVM：各项上限合计 352m，给线程栈与 native 留 48m 余量。
-      # 原配置 256+112+48+32 恰好等于容器上限，没有余量，缓冲区只能被内核换出到 swap
-      JAVA_TOOL_OPTIONS: "-Xms96m -Xmx192m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=40m -XX:MaxDirectMemorySize=24m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError"
+      # 限制 glibc arena、C2 JIT 和线程栈用量，给堆外内存留余量。
+      MALLOC_ARENA_MAX: "2"
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx160m -XX:MaxMetaspaceSize=88m -XX:ReservedCodeCacheSize=24m -XX:MaxDirectMemorySize=16m -Xss256k -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 -XX:+ExitOnOutOfMemoryError"
       TZ: Asia/Shanghai
     expose:
       - "8080"
@@ -172,7 +183,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 60s
-    mem_limit: ${BACKEND_MEM_LIMIT:-400m}
+    mem_limit: ${BACKEND_MEM_LIMIT:-384m}
     memswap_limit: 448m
     logging: *default-logging
 
@@ -227,10 +238,10 @@ services:
       QDRANT_URL: http://qdrant:6333
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-repo_chunks}
       QDRANT_ON_DISK: ${QDRANT_ON_DISK:-true}
-      QDRANT_HNSW_MEMORY: ${QDRANT_HNSW_MEMORY:-pinned}
+      QDRANT_HNSW_MEMORY: ${QDRANT_HNSW_MEMORY:-cached}
       QDRANT_QUANTIZATION_ENABLED: ${QDRANT_QUANTIZATION_ENABLED:-false}
       QDRANT_QUANTIZATION_QUANTILE: ${QDRANT_QUANTIZATION_QUANTILE:-0.99}
-      QDRANT_QUANTIZATION_MEMORY: ${QDRANT_QUANTIZATION_MEMORY:-pinned}
+      QDRANT_QUANTIZATION_MEMORY: ${QDRANT_QUANTIZATION_MEMORY:-cached}
       QDRANT_QUANTIZATION_RESCORE: ${QDRANT_QUANTIZATION_RESCORE:-true}
       QDRANT_QUANTIZATION_OVERSAMPLING: ${QDRANT_QUANTIZATION_OVERSAMPLING:-2.0}
       CHECKPOINT_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
@@ -290,12 +301,14 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
-    mem_limit: ${LLM_MEM_LIMIT:-224m}
+    mem_limit: ${LLM_MEM_LIMIT:-192m}
     stop_grace_period: 30s
     logging: *default-logging
 
   ingest-worker:
-    # 与 llm-service 复用同一镜像，避免重复构建与重复预热 embedding 模型
+    # 宿主机定时器在本目录执行 docker compose --profile worker run --rm --no-deps ingest-worker python -m worker --once
+    # 如需常驻容器，使用 `docker compose --profile worker up -d ingest-worker`
+    profiles: ["worker"]
     image: gitstars-llm-service:local
     container_name: gs-ingest-worker
     restart: unless-stopped
@@ -342,10 +355,10 @@ services:
       QDRANT_URL: http://qdrant:6333
       QDRANT_COLLECTION: ${QDRANT_COLLECTION:-repo_chunks}
       QDRANT_ON_DISK: ${QDRANT_ON_DISK:-true}
-      QDRANT_HNSW_MEMORY: ${QDRANT_HNSW_MEMORY:-pinned}
+      QDRANT_HNSW_MEMORY: ${QDRANT_HNSW_MEMORY:-cached}
       QDRANT_QUANTIZATION_ENABLED: ${QDRANT_QUANTIZATION_ENABLED:-false}
       QDRANT_QUANTIZATION_QUANTILE: ${QDRANT_QUANTIZATION_QUANTILE:-0.99}
-      QDRANT_QUANTIZATION_MEMORY: ${QDRANT_QUANTIZATION_MEMORY:-pinned}
+      QDRANT_QUANTIZATION_MEMORY: ${QDRANT_QUANTIZATION_MEMORY:-cached}
       QDRANT_QUANTIZATION_RESCORE: ${QDRANT_QUANTIZATION_RESCORE:-true}
       QDRANT_QUANTIZATION_OVERSAMPLING: ${QDRANT_QUANTIZATION_OVERSAMPLING:-2.0}
       CHECKPOINT_REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
@@ -413,7 +426,9 @@ services:
     logging: *default-logging
 
   alert-worker:
-    # 异常日志通知：通过 Docker API 巡检容器状态与 ERROR 日志，推送飞书卡片
+    # 异常日志通知：2 GB 机器建议由宿主机 systemd timer 每分钟跑 `alertd.py --once`（0 常驻内存）
+    # 如需容器常驻，使用 `docker compose --profile alert up -d alert-worker`
+    profiles: ["alert"]
     image: python:3.12-slim
     container_name: gs-alert-worker
     restart: unless-stopped
@@ -452,10 +467,8 @@ services:
     environment:
       API_INTERNAL_URL: ${API_INTERNAL_URL:-http://backend:8080}
       NEXT_TELEMETRY_DISABLED: "1"
-      # 限制 Node 老年代；128m 会在约 20 并发时堆溢出（FATAL ERROR: heap out of memory）导致 502，
-      # 因此旧值取 320。压到 256 是为 2 GB 档腾预算，需在 20 并发下复测；
-      # 若出现 502，回退到 320 并同步把 FRONTEND_MEM_LIMIT 改回 448m
-      NODE_OPTIONS: "--max-old-space-size=256"
+      # 限制 Node 老年代与新生代，部署后需复测 SSR 并发时的堆峰值。
+      NODE_OPTIONS: "--max-old-space-size=192 --max-semi-space-size=8"
     expose:
       - "3000"
     healthcheck:
@@ -464,7 +477,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    mem_limit: ${FRONTEND_MEM_LIMIT:-400m}
+    mem_limit: ${FRONTEND_MEM_LIMIT:-256m}
     logging: *default-logging
 
   nginx:
@@ -492,7 +505,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
-    mem_limit: ${NGINX_MEM_LIMIT:-32m}
+    mem_limit: ${NGINX_MEM_LIMIT:-24m}
     logging: *default-logging
 
 volumes:

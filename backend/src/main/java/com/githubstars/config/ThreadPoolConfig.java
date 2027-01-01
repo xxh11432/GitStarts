@@ -12,8 +12,10 @@ public class ThreadPoolConfig {
     @Bean("syncExecutor")
     public ThreadPoolTaskExecutor syncExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(8);
-        executor.setMaxPoolSize(8);
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setKeepAliveSeconds(60);
+        executor.setAllowCoreThreadTimeOut(true);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("sync-");
         executor.initialize();

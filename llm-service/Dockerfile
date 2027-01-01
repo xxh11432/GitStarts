@@ -2,6 +2,8 @@ FROM python:3.12-slim AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /uvx /bin/
 
+ARG PREWARM_MODELS=false
+
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     PYTHONDONTWRITEBYTECODE=1
@@ -9,18 +11,25 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 # Dependency layer first: code changes do not invalidate the resolved env.
+# 生产默认走 API，跳过 fastembed、onnxruntime 和 Pillow。
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN if [ "$PREWARM_MODELS" = "true" ]; then \
+        uv sync --frozen --no-dev --no-install-project --extra local-embed; \
+    else \
+        uv sync --frozen --no-dev --no-install-project; \
+    fi
 
 COPY app ./app
 COPY worker ./worker
-RUN uv sync --frozen --no-dev
+RUN if [ "$PREWARM_MODELS" = "true" ]; then \
+        uv sync --frozen --no-dev --extra local-embed; \
+    else \
+        uv sync --frozen --no-dev; \
+    fi
 
 FROM python:3.12-slim AS runtime
 
-# 默认不在构建期下载模型：容器启动时由 docker-entrypoint.sh 检查 /models
-# （Compose 中的 model-cache 卷）是否已有缓存，缺失才联网下载并持久化。
-# 需要把模型打进镜像时再设 PREWARM_MODELS=true。
+# PREWARM_MODELS=true 时安装本地依赖并下载模型，启动时优先复用 /models 缓存。
 # fastembed 没有 BAAI/bge-m3 的 ONNX 版本，本地默认使用 1024 维多语言模型。
 ARG PREWARM_MODELS=false
 ARG LLM_EMBEDDING_MODEL=intfloat/multilingual-e5-large

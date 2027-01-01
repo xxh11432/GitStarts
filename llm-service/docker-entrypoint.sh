@@ -2,12 +2,20 @@
 set -e
 
 # 启动时先查本地 embedding 模型缓存：命中则全程离线加载，缺失才允许联网下载。
-if [ "${EMBEDDING_PROVIDER:-fastembed}" = "fastembed" ]; then
+# Production defaults to the API provider, so this block is a fast no-op there.
+if [ "${EMBEDDING_PROVIDER:-api}" = "fastembed" ]; then
     STATUS=$(python - <<'PY'
 import os
 import sys
 
-from fastembed import TextEmbedding
+try:
+    from fastembed import TextEmbedding
+except ImportError as exc:
+    raise SystemExit(
+        f"[entrypoint] EMBEDDING_PROVIDER=fastembed requires local-embed ({exc}). "
+        "Rebuild with PREWARM_MODELS=true and a supported LLM_EMBEDDING_MODEL, "
+        "or run 'uv sync --extra local-embed' locally."
+    ) from None
 
 cache = os.environ.get("FASTEMBED_CACHE") or "/models"
 model = os.environ.get("LLM_EMBEDDING_MODEL") or "intfloat/multilingual-e5-large"

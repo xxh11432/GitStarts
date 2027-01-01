@@ -1,4 +1,4 @@
-"""Ingest worker entry point: `python -m worker`.
+"""Ingest worker entry point: `python -m worker [--once]`.
 
 全量首建 + 增量索引共用同一条流水线：worker 不直连 MySQL，读写都走 backend
 内部接口；Qdrant 与 Redis 由本进程直连。APScheduler 负责定时任务。
@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 from datetime import datetime, timedelta
+from typing import Any
 
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -197,45 +199,105 @@ async def translate_backfill(
     )
 
 
-async def main() -> None:
+async def _close_resources(
+    fetcher: ReadmeFetcher | None,
+    vector: VectorStore | None,
+    cache: CacheClient | None,
+    translator: ReadmeTranslator | None,
+    summarizer: RepoSummarizer | None,
+) -> None:
+    """Close every worker-owned client, even when one close operation fails."""
+    for name, client in (
+        ("fetcher", fetcher),
+        ("vector", vector),
+        ("cache", cache),
+        ("translator", translator),
+        ("summarizer", summarizer),
+    ):
+        if client is None:
+            continue
+        try:
+            await client.close()
+        except Exception as exc:
+            logger.warning("worker_client_close_failed", client=name, error=type(exc).__name__)
+    # The embedding service keeps a process-wide HTTP/model client shared by all jobs.
+    try:
+        await aclose_embedding_client()
+    except Exception as exc:
+        logger.warning("embedding_client_close_failed", error=type(exc).__name__)
+
+
+async def main(once: bool = False) -> int | None:
     settings = get_settings()
     configure_logging(settings.log_level, json_logs=settings.environment != "local")
 
     if not settings.worker_enabled:
         logger.warning("worker_disabled")
-        return
+        return 0 if once else None
 
-    backend = BackendClient(settings)
-    fetcher = ReadmeFetcher(settings)
-    vector = VectorStore(settings)
-    cache = CacheClient(settings)
-    embedding = EmbeddingCache(EmbeddingService(settings))
-    translator = ReadmeTranslator(settings)
-    summarizer = RepoSummarizer(settings)
-
-    scheduler = build_scheduler(
-        settings, backend, fetcher, embedding, vector, cache, translator, summarizer
-    )
-    scheduler.start()
-    logger.info("worker_started", jobs=[job.id for job in scheduler.get_jobs()])
-
+    fetcher: ReadmeFetcher | None = None
+    vector: VectorStore | None = None
+    cache: CacheClient | None = None
+    translator: ReadmeTranslator | None = None
+    summarizer: RepoSummarizer | None = None
+    scheduler: AsyncIOScheduler | None = None
     try:
+        backend = BackendClient(settings)
+        fetcher = ReadmeFetcher(settings)
+        vector = VectorStore(settings)
+        cache = CacheClient(settings)
+        embedding = EmbeddingCache(EmbeddingService(settings))
+        translator = ReadmeTranslator(settings)
+        summarizer = RepoSummarizer(settings)
+
+        if once:
+            common: dict[str, Any] = dict(
+                settings=settings,
+                backend=backend,
+                embedding=embedding,
+                vector=vector,
+                cache=cache,
+                translator=translator,
+            )
+            failed = False
+            bootstrap = settings.index_on_startup or settings.index_full_rebuild
+            if bootstrap or settings.index_interval_minutes > 0:
+                index_job = bootstrap_index if bootstrap else run_incremental
+                try:
+                    await index_job(**common, fetcher=fetcher, summarizer=summarizer)
+                except Exception:
+                    failed = True
+                    logger.exception("worker_job_failed", job="bootstrap" if bootstrap else "index")
+
+            if settings.readme_translate_enabled:
+                try:
+                    await translate_backfill(**common)
+                except Exception:
+                    failed = True
+                    logger.exception("worker_job_failed", job="translate_backfill")
+            return 1 if failed else 0
+
+        scheduler = build_scheduler(
+            settings, backend, fetcher, embedding, vector, cache, translator, summarizer
+        )
+        scheduler.start()
+        logger.info("worker_started", jobs=[job.id for job in scheduler.get_jobs()])
         await asyncio.Event().wait()
     finally:
-        scheduler.shutdown(wait=False)
-        await fetcher.close()
-        await vector.close()
-        await cache.close()
-        await translator.close()
-        await summarizer.close()
-        # 共享 embedding 连接池在最后关闭：失败只告警，不影响退出
-        try:
-            await aclose_embedding_client()
-        except Exception as exc:
-            logger.warning("embedding_client_close_failed", error=type(exc).__name__)
+        if scheduler is not None:
+            try:
+                scheduler.shutdown(wait=False)
+            except Exception as exc:
+                logger.warning("worker_scheduler_close_failed", error=type(exc).__name__)
+        await _close_resources(fetcher, vector, cache, translator, summarizer)
         logger.info("worker_stopped")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="GitStars ingest worker")
+    parser.add_argument("--once", action="store_true", help="run enabled jobs once and exit")
+    args = parser.parse_args()
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(main())
+        exit_code = asyncio.run(main(once=args.once))
+        if exit_code:
+            raise SystemExit(exit_code)
