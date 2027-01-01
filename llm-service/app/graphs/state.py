@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage, BaseMessage
 from langgraph.graph.message import add_messages
 from langgraph.managed.is_last_step import RemainingSteps
+from pydantic import BaseModel, Field
+
+from app.graphs.working_memory import ActiveCandidate, MemoryEvidence, WorkingMemory
+from app.retrieval import RetrievalFilters
+from app.tools.repo_tools import RankType
 
 
 @dataclass
@@ -36,3 +41,54 @@ class AgentChatState(TypedDict, total=False):
     tokens_in: int
     tokens_out: int
     budget_exhausted: bool
+
+
+class ChatSubTask(BaseModel):
+    """并行检索维度，不能由模型任意指定工具或 URL。"""
+
+    query_en: str = Field(default="", max_length=500)
+    full_name: str | None = Field(default=None, max_length=150)
+
+
+class ChatPlan(BaseModel):
+    intent: Literal[
+        "discover",
+        "refine_prev",
+        "inspect_repo",
+        "rank",
+        "compare_handoff",
+        "clarify",
+        "direct_qa",
+    ]
+    constraint_patch: dict[str, Any] = Field(default_factory=dict)
+    standalone_query_en: str = Field(default="", max_length=500)
+    sub_tasks: list[ChatSubTask] = Field(default_factory=list, max_length=4)
+    clarify_question: str | None = None
+    rank_type: RankType | None = None
+
+
+EvidenceGrade = Literal["STRONG", "WEAK", "EMPTY", "DEGRADED", "NOT_NEEDED"]
+
+
+@dataclass
+class PlannedCall:
+    name: str
+    args: dict[str, Any]
+
+
+class ChatV2State(TypedDict, total=False):
+    messages: list[BaseMessage]
+    question: str
+    memory: WorkingMemory
+    reference: ActiveCandidate | None
+    plan: ChatPlan
+    filters: RetrievalFilters
+    calls: list[PlannedCall]
+    refs: list[dict[str, Any]]
+    evidence: dict[str, list[MemoryEvidence]]
+    notes: list[str]
+    scores: list[float]
+    degraded: bool
+    grade: EvidenceGrade
+    recovery_count: int
+    draft: str

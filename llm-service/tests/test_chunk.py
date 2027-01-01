@@ -1,5 +1,7 @@
-from worker.chunk import chunk_markdown, estimate_tokens
-from worker.fetch_docs import clean_markdown
+import json
+
+from worker.chunk import Chunk, chunk_markdown, contextual_embedding_text, estimate_tokens
+from worker.fetch_docs import clean_markdown, extract_manifest_summary
 
 
 def test_estimate_tokens_counts_cjk_and_words() -> None:
@@ -51,3 +53,44 @@ def test_clean_markdown_removes_scripts_and_html() -> None:
     assert "ignore" not in cleaned
     assert "hello world" in cleaned
     assert "link" in cleaned
+
+
+def test_contextual_embedding_text_omits_empty_fields_and_limits_description() -> None:
+    chunk = Chunk("Install", "original text", 2, "hash")
+    text = contextual_embedding_text(
+        chunk,
+        {
+            "fullName": "owner/repo",
+            "language": "Python",
+            "topics": ["ai"],
+            "description": "x" * 200,
+        },
+    )
+    assert text.startswith("[repo] owner/repo | [lang] Python | [topics] ai | [section] Install\n")
+    assert "[desc] " + "x" * 120 in text
+    assert text.endswith("\noriginal text")
+    empty = contextual_embedding_text(Chunk("", "body", 1, "h"), {})
+    assert "[repo]" not in empty and "[lang]" not in empty and "[topics]" not in empty
+
+
+def test_extract_manifest_summary_supports_manifests_and_tolerates_bad_input() -> None:
+    samples = {
+        "package.json": '{"dependencies":{"fastapi":"1"}}',
+        "pyproject.toml": '[project]\ndependencies=["redis"]',
+        "go.mod": 'require github.com/acme/lib v1.0.0',
+        "pom.xml": (
+            "<dependencies><dependency><artifactId>postgresql</artifactId>"
+            "</dependency></dependencies>"
+        ),
+        "Cargo.toml": '[dependencies]\ntokio="1"',
+        "Dockerfile": 'FROM nvidia/cuda:12\nEXPOSE 8080',
+        "docker-compose.yaml": 'services:\n  db:\n    image: postgres\n    ports: ["5432:5432"]',
+    }
+    for filename, content in samples.items():
+        summary = extract_manifest_summary(filename, content)
+        assert isinstance(summary["dependencies"], list)
+        assert isinstance(summary["has_db"], bool)
+    assert extract_manifest_summary("package.json", "{")["dependencies"] == []
+    many = {"dependencies": {f"dep{i}": "1" for i in range(50)}}
+    summary = extract_manifest_summary("package.json", json.dumps(many))
+    assert len(summary["dependencies"]) == 40

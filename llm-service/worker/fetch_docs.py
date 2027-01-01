@@ -6,10 +6,17 @@ import asyncio
 import base64
 import fnmatch
 import html
+import json
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
+    tomllib = None  # type: ignore[assignment]
 
 import httpx
 import structlog
@@ -75,6 +82,144 @@ class GithubFetchError(RuntimeError):
 
 class GithubTargetError(GithubFetchError):
     """目标地址不在白名单或仓库名非法（SSRF 防护）。"""
+
+
+def extract_manifest_summary(filename: str, content: str) -> dict[str, object]:
+    """Extract small, deterministic manifest facts without parsing an entire repository.
+
+    Malformed input is intentionally treated as an empty/partial manifest so indexing
+    never fails because a dependency file is not valid JSON, TOML, XML, or YAML.
+    """
+    name = str(filename or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    text = str(content or "")
+    dependencies: list[str] = []
+    ports: list[str] = []
+    services: list[str] = []
+
+    def add(values: object) -> None:
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, Iterable):
+            return
+        for value in values:
+            dep = str(value or "").strip()
+            if dep and dep not in dependencies and len(dependencies) < 40:
+                dependencies.append(dep)
+
+    try:
+        if name == "package.json":
+            data = json.loads(text)
+            if isinstance(data, dict):
+                for key in (
+                    "dependencies",
+                    "devDependencies",
+                    "peerDependencies",
+                    "optionalDependencies",
+                ):
+                    value = data.get(key)
+                    if isinstance(value, dict):
+                        add(value.keys())
+        elif name in {"pyproject.toml", "cargo.toml"}:
+            data = tomllib.loads(text) if tomllib is not None else {}
+            if isinstance(data, dict):
+                if name == "pyproject.toml":
+                    project = data.get("project", {})
+                    if isinstance(project, dict):
+                        add(project.get("dependencies"))
+                        optional = project.get("optional-dependencies", {})
+                        if isinstance(optional, dict):
+                            for values in optional.values():
+                                add(values)
+                    tool = data.get("tool")
+                    poetry = tool.get("poetry", {}) if isinstance(tool, dict) else {}
+                    if isinstance(poetry, dict):
+                        deps = poetry.get("dependencies")
+                        if isinstance(deps, dict):
+                            add(deps.keys())
+                else:
+                    deps = data.get("dependencies")
+                    if isinstance(deps, dict):
+                        add(deps.keys())
+                    target = data.get("target")
+                    if isinstance(target, dict):
+                        for values in target.values():
+                            if isinstance(values, dict):
+                                nested = values.get("dependencies")
+                                if isinstance(nested, dict):
+                                    add(nested.keys())
+        elif name == "go.mod":
+            pattern = r"(?m)^\s*([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)\s+v[^\s]+"
+            for match in re.finditer(pattern, text):
+                add([match.group(1)])
+        elif name == "pom.xml":
+            block = re.search(
+                r"<dependencies\b[^>]*>(.*?)</dependencies>",
+                text,
+                re.IGNORECASE | re.DOTALL,
+            )
+            dependency_text = block.group(1) if block else text
+            for match in re.finditer(
+                r"<artifactId>\s*([^<]+?)\s*</artifactId>",
+                dependency_text,
+                re.IGNORECASE,
+            ):
+                add([match.group(1)])
+        elif name in {"dockerfile", "docker-compose.yml", "docker-compose.yaml"}:
+            if name.startswith("docker-compose"):
+                in_services = False
+                for line in text.splitlines():
+                    if re.match(r"^\s*services\s*:", line, re.IGNORECASE):
+                        in_services = True
+                        continue
+                    if in_services:
+                        match = re.match(r"^\s{2}([A-Za-z0-9_.-]+)\s*:\s*(?:#.*)?$", line)
+                        if match:
+                            services.append(match.group(1))
+                        elif line and not line[0].isspace() and re.match(r"^[A-Za-z_]", line):
+                            in_services = False
+                    if re.search(r"(?i)\bports\s*:", line):
+                        ports.extend(
+                            re.findall(r"(?<![A-Za-z])\d{2,5}(?:-\d{2,5})?(?![A-Za-z])", line)
+                        )
+            else:
+                for line in text.splitlines():
+                    match_from = re.search(r"(?i)^\s*FROM\s+([^\s]+)", line)
+                    if match_from:
+                        add([match_from.group(1)])
+                    match = re.search(r"(?i)^\s*EXPOSE\s+(.+)$", line)
+                    if match:
+                        ports.extend(re.findall(r"\d{2,5}(?:-\d{2,5})?", match.group(1)))
+    except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+        pass
+
+    # Compose files and manifests often mention infrastructure only in free text.
+    lowered = text.lower()
+    db_terms = (
+        "postgres", "postgresql", "mysql", "mariadb", "redis", "mongo",
+        "mongodb", "sqlite", "database", " db",
+    )
+    gpu_terms = ("nvidia", "cuda", "gpu", "torch", "tensorflow", "pytorch")
+    def unique(values: list[str]) -> list[str]:
+        return list(dict.fromkeys(value for value in values if value))
+    return {
+        "dependencies": dependencies[:40],
+        "ports": unique(ports),
+        "services": unique(services),
+        "has_db": any(term in lowered for term in db_terms),
+        "has_gpu": any(term in lowered for term in gpu_terms),
+    }
+
+
+def format_manifest_summary(summary: dict[str, object]) -> str:
+    """Render summary metadata as compact deterministic text."""
+    parts = [
+        f"dependencies={','.join(str(v) for v in summary.get('dependencies', []) or [])}",
+        f"ports={','.join(str(v) for v in summary.get('ports', []) or [])}",
+        f"services={','.join(str(v) for v in summary.get('services', []) or [])}",
+        f"has_db={'true' if summary.get('has_db') else 'false'}",
+        f"has_gpu={'true' if summary.get('has_gpu') else 'false'}",
+    ]
+    return "; ".join(parts)
 
 
 def validate_full_name(full_name: str) -> str:
@@ -270,7 +415,9 @@ class ReadmeFetcher:
                 text = base64.b64decode(raw).decode("utf-8", errors="ignore")
             except (ValueError, UnicodeDecodeError):
                 continue
-            text = clean_markdown(text)[:MAX_MANIFEST_CHARS]
+            # Manifests are source files rather than Markdown. Preserve XML/YAML
+            # structure for deterministic summaries and evidence excerpts.
+            text = text.replace("\r\n", "\n").strip()[:MAX_MANIFEST_CHARS]
             if not text:
                 continue
             content = f"# {path}\n{text}"

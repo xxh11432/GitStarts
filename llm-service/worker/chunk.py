@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from typing import Any
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
 _CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
@@ -21,6 +22,29 @@ class Chunk:
     content: str
     token_count: int
     chunk_hash: str
+
+
+def contextual_embedding_text(chunk: Chunk, repo: dict[str, Any]) -> str:
+    """Build embedding-only context while preserving the original chunk payload text."""
+    full_name = str(repo.get("fullName") or repo.get("full_name") or "").strip()
+    language = str(repo.get("language") or "").strip()
+    topics_value = repo.get("topics") or repo.get("topic") or []
+    if isinstance(topics_value, str):
+        topics = topics_value.strip()
+    elif isinstance(topics_value, (list, tuple, set)):
+        topics = ", ".join(str(item).strip() for item in topics_value if str(item).strip())
+    else:
+        topics = ""
+    section = str(chunk.section or "").strip()
+    description = str(repo.get("description") or repo.get("desc") or "").strip()[:120]
+
+    fields = [("repo", full_name), ("lang", language), ("topics", topics), ("section", section)]
+    header = " | ".join(f"[{name}] {value}" for name, value in fields if value)
+    lines = [header] if header else []
+    if description:
+        lines.append(f"[desc] {description}")
+    lines.append(chunk.content)
+    return "\n".join(lines)
 
 
 def estimate_tokens(text: str) -> int:

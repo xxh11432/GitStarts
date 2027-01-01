@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 import structlog
@@ -14,6 +16,53 @@ logger = structlog.get_logger("rerank")
 _RETRY_STATUS = {429, 500, 502, 503, 504}
 _QUERY_MAX_CHARS = 300
 _DOCUMENT_MAX_CHARS = 800
+
+# 进程级连接池：RerankClient 按请求实例化，连接池放在模块级才能跨请求复用 keep-alive。
+# 每次请求仍显式传入 rerank_timeout_seconds，客户端默认值只是兜底。
+_HTTP_LIMITS = httpx.Limits(max_connections=32, max_keepalive_connections=16, keepalive_expiry=30.0)
+_HTTP_DEFAULT_TIMEOUT = httpx.Timeout(20.0)
+
+_http_client: httpx.AsyncClient | None = None
+_http_client_loop: asyncio.AbstractEventLoop | None = None
+_http_client_lock = threading.Lock()
+
+
+def _new_http_client() -> httpx.AsyncClient:
+    # 拒收所有 Cookie：保持与"每请求新建客户端"一致的无状态语义
+    jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+    return httpx.AsyncClient(limits=_HTTP_LIMITS, timeout=_HTTP_DEFAULT_TIMEOUT, cookies=jar)
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """返回绑定当前 event loop 的共享 AsyncClient；loop 切换或已关闭时懒重建。"""
+    global _http_client, _http_client_loop
+    loop = asyncio.get_running_loop()
+    with _http_client_lock:
+        client = _http_client
+        if client is None or client.is_closed or _http_client_loop is not loop:
+            if client is not None and not client.is_closed:
+                # 旧 loop 上的连接无法在当前 loop 关闭，只丢弃引用
+                logger.debug("rerank_http_client_rebound")
+            client = _new_http_client()
+            _http_client = client
+            _http_client_loop = loop
+        return client
+
+
+async def aclose_rerank_client() -> None:
+    """关闭共享连接池（幂等）；供应用 lifespan 退出时调用。"""
+    global _http_client, _http_client_loop
+    with _http_client_lock:
+        client, owner_loop = _http_client, _http_client_loop
+        _http_client = None
+        _http_client_loop = None
+    if client is None or client.is_closed:
+        return
+    if owner_loop is asyncio.get_running_loop():
+        await client.aclose()
+    else:
+        # 属于其他（通常已关闭的）loop，跨 loop 关闭会报错，交给 GC 回收
+        logger.debug("rerank_http_client_dropped")
 
 
 class RerankError(RuntimeError):
@@ -77,20 +126,21 @@ class RerankClient:
         }
         headers = {"Authorization": f"Bearer {self._api_key()}"}
 
-        async with httpx.AsyncClient(timeout=self._settings.rerank_timeout_seconds) as client:
-            response = None
-            for attempt in range(3):
-                try:
-                    response = await client.post(url, headers=headers, json=payload)
-                except httpx.HTTPError as exc:
-                    if attempt >= 2:
-                        raise RerankError(f"rerank 请求失败：{type(exc).__name__}") from exc
-                    await asyncio.sleep(float(attempt + 1))
-                    continue
-                if response.status_code not in _RETRY_STATUS:
-                    break
-                if attempt < 2:
-                    await asyncio.sleep(float(attempt + 1))
+        client = _get_http_client()
+        timeout = self._settings.rerank_timeout_seconds
+        response = None
+        for attempt in range(3):
+            try:
+                response = await client.post(url, headers=headers, json=payload, timeout=timeout)
+            except httpx.HTTPError as exc:
+                if attempt >= 2:
+                    raise RerankError(f"rerank 请求失败：{type(exc).__name__}") from exc
+                await asyncio.sleep(float(attempt + 1))
+                continue
+            if response.status_code not in _RETRY_STATUS:
+                break
+            if attempt < 2:
+                await asyncio.sleep(float(attempt + 1))
 
         if response is None:
             raise RerankError("rerank 无响应")

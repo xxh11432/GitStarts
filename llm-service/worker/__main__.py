@@ -4,6 +4,8 @@
 内部接口；Qdrant 与 Redis 由本进程直连。APScheduler 负责定时任务。
 """
 
+from __future__ import annotations
+
 import asyncio
 import contextlib
 from datetime import datetime, timedelta
@@ -16,7 +18,7 @@ from app.clients.redis import CacheClient
 from app.clients.vector import VectorStore
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
-from app.services.embedding import EmbeddingService
+from app.services.embedding import EmbeddingService, aclose_embedding_client
 from worker.embed import EmbeddingCache
 from worker.fetch_docs import ReadmeFetcher
 from worker.pipeline import initialized_key, run_index_pass, run_translation_backfill
@@ -226,6 +228,11 @@ async def main() -> None:
         await cache.close()
         await translator.close()
         await summarizer.close()
+        # 共享 embedding 连接池在最后关闭：失败只告警，不影响退出
+        try:
+            await aclose_embedding_client()
+        except Exception as exc:
+            logger.warning("embedding_client_close_failed", error=type(exc).__name__)
         logger.info("worker_stopped")
 
 

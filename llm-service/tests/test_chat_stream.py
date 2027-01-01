@@ -791,7 +791,8 @@ async def test_retrieve_repos_web_fallback_and_doc_tools(
         "search_repo_docs", {"fullName": "langgenius/dify", "query": "怎么部署"}
     )
     assert doc_outcome.ok is True
-    assert doc_outcome.refs == []
+    assert [ref["fullName"] for ref in doc_outcome.refs] == ["langgenius/dify"]
+    assert "snippet" not in doc_outcome.refs[0]
     assert "sourceUrl" in doc_outcome.content
     assert "https://github.com/langgenius/dify/blob/main/README.md" in doc_outcome.content
 

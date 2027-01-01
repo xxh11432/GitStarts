@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 import structlog
@@ -9,8 +10,15 @@ import structlog
 from app.clients.vector import ChunkPoint, VectorStore
 from app.core.config import Settings
 from app.services.intent_routing import docker_compose
-from worker.chunk import Chunk, chunk_markdown, summary_chunk
+from worker.chunk import (
+    Chunk,
+    chunk_markdown,
+    contextual_embedding_text,
+    estimate_tokens,
+    summary_chunk,
+)
 from worker.embed import EmbeddingCache
+from worker.fetch_docs import extract_manifest_summary
 from worker.summarize import SUMMARY_LIMIT
 
 logger = structlog.get_logger("index")
@@ -37,7 +45,7 @@ def build_payload(
     *,
     chunk_type: str = "readme",
 ) -> dict[str, Any]:
-    return {
+    payload = {
         "repo_id": int(repo.get("repoId") or repo.get("id") or 0),
         "full_name": repo.get("fullName"),
         "chunk_type": chunk_type,
@@ -60,6 +68,7 @@ def build_payload(
         "learn_score": repo.get("learnScore"),
         "in_catalog": repo.get("inCatalog") is not False,
     }
+    return payload
 
 
 def build_points(
@@ -72,6 +81,11 @@ def build_points(
     chunk_type: str = "readme",
 ) -> list[ChunkPoint]:
     payload = build_payload(repo, sha, source_url, chunk_type=chunk_type)
+    if chunk_type == "manifest" and chunks:
+        first_line = chunks[0].content.split("\n", 1)[0].strip()
+        filename = first_line.lstrip("#").strip() if first_line.startswith("#") else "manifest"
+        summary = extract_manifest_summary(filename, "\n".join(chunk.content for chunk in chunks))
+        payload["manifest_summary"] = summary
     points: list[ChunkPoint] = []
     for chunk in chunks:
         vector = vectors.get(chunk.chunk_hash)
@@ -96,6 +110,21 @@ def build_points(
             )
         )
     return points
+
+
+def _contextual_chunks(
+    chunks: list[Chunk], repo: dict[str, Any]
+) -> tuple[list[Chunk], dict[str, str]]:
+    """Create embedding-only chunks and map their cache keys back to original hashes."""
+    contextual: list[Chunk] = []
+    key_map: dict[str, str] = {}
+    full_name = str(repo.get("fullName") or repo.get("full_name") or "")
+    for chunk in chunks:
+        text = contextual_embedding_text(chunk, repo)
+        key = hashlib.sha256(f"{full_name}\n{chunk.chunk_hash}\n{text}".encode()).hexdigest()[:32]
+        contextual.append(Chunk(chunk.section, text, estimate_tokens(text), key))
+        key_map[key] = chunk.chunk_hash
+    return contextual, key_map
 
 
 async def index_readme(
@@ -143,7 +172,9 @@ async def index_readme(
         return 0
 
     # 先向量化再删旧分块：embedding 失败时保留旧索引，避免把已成功索引的内容清空
-    vectors = await embedding_cache.embed(chunks)
+    embedding_chunks, key_map = _contextual_chunks(chunks, repo)
+    embedded_vectors = await embedding_cache.embed(embedding_chunks)
+    vectors = {key_map[key]: vector for key, vector in embedded_vectors.items() if key in key_map}
     points = build_points(
         repo=repo,
         chunks=chunks,

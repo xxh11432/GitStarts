@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
+from urllib.parse import urlsplit
 
 import structlog
+from langchain_core.runnables import RunnableBinding
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
@@ -14,10 +18,11 @@ from app.clients.backend import BackendClient, BackendError
 from app.clients.redis import CacheClient
 from app.clients.rerank import RerankClient
 from app.clients.vector import VectorStore
+from app.core.budget import TurnBudget
 from app.core.config import Settings
 from app.services.embedding import EmbeddingService
 from app.services.intent_routing import CatalogIntent, detect_intent, docker_compose
-from app.tools.doc_tools import DocToolExecutor
+from app.tools.doc_tools import DocToolExecutor, build_repo_summary_fallback
 
 logger = structlog.get_logger("tools")
 
@@ -73,11 +78,16 @@ class ToolOutcome:
     content: str
     refs: list[dict[str, Any]] = field(default_factory=list)
     took_ms: int = 0
+    # 图内传递结构化结果，避免反解析截断后的提示词。
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 def wrap_tool_data(payload: Any, *, max_chars: int = TOOL_CONTENT_MAX_CHARS) -> str:
     """工具结果视为不可信数据：显式包裹并截断长度，防止 prompt 与 checkpoint 膨胀。"""
     body = json.dumps(payload, ensure_ascii=False)
+    body = body.replace(TOOL_DATA_OPEN, r"\u005bTOOL_DATA]").replace(
+        TOOL_DATA_CLOSE, r"\u005b/TOOL_DATA]"
+    )
     if len(body) > max_chars:
         body = body[: max_chars - 12] + "...(已截断)"
     return f"{TOOL_DATA_OPEN}\n{body}\n{TOOL_DATA_CLOSE}"
@@ -107,6 +117,8 @@ class RepoToolExecutor:
         user_id: int = 0,
         user_query: str = "",
         max_items: int = 10,
+        disable_intent_hijack: bool = False,
+        fetch_readme_live: Callable[[str], Awaitable[str | None]] | None = None,
     ) -> None:
         self._backend = backend
         self._settings = settings
@@ -114,9 +126,17 @@ class RepoToolExecutor:
         self._embedding = embedding
         self._reranker = reranker
         self._cache = cache
+        while isinstance(llm, RunnableBinding) and (
+            "tools" in (llm.kwargs or {}) or "functions" in (llm.kwargs or {})
+        ):
+            llm = llm.bound
         self._llm = llm
         self._user_id = user_id
-        self._intent = detect_intent(user_query)
+        self.disable_intent_hijack = disable_intent_hijack or bool(
+            settings and settings.chat_graph_engine == "v2"
+        )
+        self._intent = CatalogIntent() if self.disable_intent_hijack else detect_intent(user_query)
+        self._fetch_readme_live = fetch_readme_live
         self._max_items = max_items
         self._docs = (
             DocToolExecutor(settings=settings, vector=vector, embedding=embedding)
@@ -133,7 +153,11 @@ class RepoToolExecutor:
 
     async def execute(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
         started = time.perf_counter()
-        if name in {"search_repos", "retrieve_repos", "get_rank"}:
+        if not self.disable_intent_hijack and name in {
+            "search_repos",
+            "retrieve_repos",
+            "get_rank",
+        }:
             # The model can condense the original question to a single keyword.
             arguments = dict(arguments)
             if self._intent.pool_type and not arguments.get("poolType"):
@@ -154,21 +178,26 @@ class RepoToolExecutor:
                 elif name == "get_repo":
                     refs = await self._get_repo(arguments)
                     payload = {"repo": refs[0]} if refs else {"items": []}
-                elif name == "get_rank":
+                elif name == "get_rank" or (
+                    self.disable_intent_hijack and name == "rank_candidates"
+                ):
                     refs = await self._rank(arguments)
                     payload = {"items": refs}
                 elif name == "retrieve_repos":
-                    payload, refs = await self._retrieve_repos(arguments)
+                    if self.disable_intent_hijack:
+                        payload, refs = await self._retrieve_planned(arguments)
+                    else:
+                        payload, refs = await self._retrieve_repos(arguments)
                 elif name == "search_repo_docs":
                     payload = await self._search_repo_docs(arguments)
-                    refs = []
+                    refs = [payload["repo"]] if payload.get("repo") else []
                 else:
                     return self._failure(name, started, f"未知工具：{name}")
         except TimeoutError:
             logger.warning("tool_timeout", tool=name, timeout_s=timeout)
             return self._failure(name, started, f"工具 {name} 检索超时")
         except BackendError as exc:
-            logger.warning("tool_failed", tool=name, error=str(exc))
+            logger.warning("tool_failed", tool=name, error=type(exc).__name__)
             return self._failure(name, started, f"仓库数据暂时不可用：{exc}")
         except asyncio.CancelledError:
             raise
@@ -181,14 +210,26 @@ class RepoToolExecutor:
             name=name,
             ok=True,
             content=content,
+            payload=payload,
             refs=refs,
             took_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    def _catalog(self, query: str, args: dict[str, Any]) -> CatalogIntent:
+        if not self.disable_intent_hijack:
+            return detect_intent(query, args)
+        return CatalogIntent(
+            pool_type=args.get("poolType"),
+            track=args.get("track"),
+            difficulty=args.get("difficulty"),
+            has_docker_compose=args.get("hasDockerCompose"),
+            in_catalog=args.get("inCatalog"),
         )
 
     async def _search(self, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         q = str(arguments.get("q") or "").strip()
         limit = _clamp(arguments.get("limit"), self._max_items)
-        intent = detect_intent(q, arguments)
+        intent = self._catalog(q, arguments)
         catalog_only = bool(self._settings and self._settings.catalog_filter_in_catalog)
         items = await self._backend.search_repos(
             **intent.backend_params(catalog_only),
@@ -225,7 +266,7 @@ class RepoToolExecutor:
             arguments = {**arguments, "poolType": "frontier", "track": None}
         elif rank_type.startswith("learn_"):
             arguments = {**arguments, "poolType": "learnable", "track": rank_type[6:]}
-        intent = detect_intent("", arguments)
+        intent = self._catalog("", arguments)
         items = await self._backend.get_rank(
             rank_type=rank_type,
             language=_text(arguments.get("language")),
@@ -236,6 +277,69 @@ class RepoToolExecutor:
             for item in items
             if intent.accepts(item)
         ]
+
+    async def _retrieve_planned(
+        self, arguments: dict[str, Any]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """v2 的检索与恢复均使用路由器给出的查询和约束，不再解析或拆分。"""
+        from app.retrieval import RetrievalEngine, RetrievalFilters
+
+        settings = self._settings
+        query = str(arguments.get("q") or "").strip()
+        filters = RetrievalFilters.coerce(arguments.get("filters") or arguments)
+        if arguments.get("webSupplement"):
+            if (
+                not settings
+                or not settings.chat_web_fallback_enabled
+                or settings.catalog_filter_in_catalog
+                or filters.has_catalog_overrides()
+            ):
+                return {"items": []}, []
+            items = await self._supplement_from_github(
+                q=query,
+                keywords=[],
+                existing_names=set(arguments.get("existingNames") or []),
+                language=filters.language[0] if len(filters.language) == 1 else None,
+            )
+        elif (
+            not settings
+            or not settings.chat_retrieve_enabled
+            or self._vector is None
+            or self._embedding is None
+        ):
+            refs = await self._search(arguments)
+            return {"items": [{"repo": ref} for ref in refs], "degraded": True}, refs
+        else:
+            engine = RetrievalEngine(
+                settings=settings,
+                backend=self._backend,
+                vector=self._vector,
+                embedding=self._embedding,
+                cache=self._cache,
+                reranker=self._reranker,
+            )
+            # v4 自带恢复，ChatGraph 统一控制轮数与 4s 门槛，避免每个并行子任务各自重试。
+            engine.budget = TurnBudget.from_seconds(
+                self._timeout_for("retrieve_repos"),
+                max_recoveries=0,
+            )
+            result = await engine.retrieve(
+                mode="chat_fast",
+                query=query,
+                structured_query_en=query,
+                filters=filters,
+                user_id=self._user_id,
+                limit=_clamp(
+                    arguments.get("limit"), self._max_items, default=settings.chat_retrieve_limit
+                ),
+            )
+            items = result.candidates
+            return {
+                "items": items,
+                "degraded": result.diagnostics.degraded or result.rerank_degraded,
+                "cache_hit": result.cache_hit,
+            }, [repo_ref({**item["repo"], "source": "index", "indexed": True}) for item in items]
+        return {"items": items}, [item["repo"] for item in items]
 
     async def _retrieve_repos(
         self, arguments: dict[str, Any]
@@ -251,7 +355,7 @@ class RepoToolExecutor:
         min_stars = _int(arguments.get("minStars"))
         platform = _text(arguments.get("platform"))
 
-        intent = detect_intent(q, arguments)
+        intent = self._catalog(q, arguments)
 
         async def fallback() -> tuple[dict[str, Any], list[dict[str, Any]]]:
             refs = await self._search({**arguments, "limit": limit})
@@ -364,7 +468,13 @@ class RepoToolExecutor:
         )
         final_items = normalized_items[:limit]
         refs = [item["repo"] for item in final_items if item.get("repo")]
-        return {"items": final_items, "webSupplemented": web_supplemented}, refs
+        result_payload: dict[str, Any] = {
+            "items": final_items,
+            "webSupplemented": web_supplemented,
+        }
+        if getattr(runner, "rerank_degraded", False):
+            result_payload["rerank_degraded"] = True
+        return result_payload, refs
 
     async def _supplement_from_github(
         self,
@@ -450,14 +560,55 @@ class RepoToolExecutor:
         scored_rows.sort(key=lambda pair: pair[0], reverse=True)
         return [row for _, row in scored_rows[:max_items]]
 
+    async def _web_docs(self, full_name: str) -> dict[str, Any]:
+        # Hook 仅接收由服务端构造的白名单 HTTPS URL，注入的传输层须禁用重定向。
+        if not re.fullmatch(r"[A-Za-z0-9-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+", full_name):
+            return {"items": []}
+        payload: dict[str, Any] = {
+            "items": [],
+            "repo": {"fullName": full_name, "indexed": False, "source": "web"},
+            "note": "该联网候选尚未入库，暂无本地文档证据。",
+        }
+        settings = self._settings
+        if not self._fetch_readme_live or not settings or not settings.chat_doc_tool_enabled:
+            return payload
+        base = settings.github_api_base.rstrip("/")
+        allowed = {host.strip().lower() for host in settings.github_allowed_hosts.split(",")}
+        parsed = urlsplit(base)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.hostname not in allowed
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or "\\" in base
+            or parsed.port not in (None, 443)
+        ):
+            return payload
+        snippet = await self._fetch_readme_live(f"{base}/repos/{full_name}/readme")
+        if snippet:
+            payload["items"] = [
+                {
+                    "section": "README",
+                    "snippet": snippet[:1000],
+                    "chunkType": "readme",
+                    "sourceUrl": f"https://github.com/{full_name}#readme",
+                }
+            ]
+        return payload
+
     async def _search_repo_docs(self, arguments: dict[str, Any]) -> dict[str, Any]:
         full_name = _text(arguments.get("fullName"))
         query = _text(arguments.get("query"))
         if not full_name or not query:
             return {"items": []}
+        if arguments.get("indexed") is False:
+            return await self._web_docs(full_name)
         top_k = _clamp(arguments.get("topK"), 6, default=4)
-        if self._docs is None:
-            return {"items": [], "note": "文档检索服务未初始化"}
+        if self._docs is None or (self._settings and not self._settings.chat_doc_tool_enabled):
+            return {"items": [], "note": DOCS_UNAVAILABLE_NOTE}
         try:
             repo = await self._backend.get_repo(full_name)
         except BackendError:
@@ -465,10 +616,18 @@ class RepoToolExecutor:
         if repo.get("inCatalog") is False:
             return {"items": []}
         repo_id = _int(repo.get("id"))
-        if not repo_id:
-            return {"items": []}
-        hits = await self._docs.search_repo_docs(repo_id=repo_id, query=query, top_k=top_k)
-        return {"items": [hit.as_dict() for hit in hits]}
+        ref = repo_ref({**repo, "source": "index", "indexed": True})
+        hits = (
+            await self._docs.search_repo_docs(repo_id=repo_id, query=query, top_k=top_k)
+            if repo_id
+            else []
+        )
+        if not hits and arguments.get("summaryFallback"):
+            hits = build_repo_summary_fallback(repo)
+        return {
+            "repo": ref,
+            "items": [hit.as_dict() for hit in hits],
+        }
 
     def _failure(self, name: str, started: float, message: str) -> ToolOutcome:
         return ToolOutcome(
@@ -535,8 +694,10 @@ _TOOL_DEFINITIONS = {
     ),
 }
 
+DOCS_UNAVAILABLE_NOTE = "当前未启用仓库文档检索服务"
+
 # Keep legacy chat and LangGraph argument types in sync.
-TOOL_SCHEMAS = [
+TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
@@ -546,8 +707,17 @@ TOOL_SCHEMAS = [
         },
     }
     for name, (description, schema) in _TOOL_DEFINITIONS.items()
-    if name != "search_repo_docs"
 ]
+
+
+def build_tool_schemas(settings: Settings) -> list[dict[str, Any]]:
+    """按配置开关过滤 OpenAI function schemas（与 build_langchain_tools 保持一致）。"""
+    return [
+        tool
+        for tool in TOOL_SCHEMAS
+        if (tool["function"]["name"] != "retrieve_repos" or settings.chat_retrieve_enabled)
+        and (tool["function"]["name"] != "search_repo_docs" or settings.chat_doc_tool_enabled)
+    ]
 
 
 def build_langchain_tools(executor: RepoToolExecutor, settings: Settings) -> list[StructuredTool]:

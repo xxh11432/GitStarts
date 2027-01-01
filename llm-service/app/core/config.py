@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     # 思考模式：HiModels 的 DeepSeek V4 默认输出 reasoning，会挤占 max_tokens
     # 导致正文为空；auto 表示不传该参数，交由供应商默认行为。
     llm_thinking_mode: Literal["auto", "enabled", "disabled"] = "disabled"
+    # LlmGateway：进程内全局模型并发上限（含 chat/fast 两类角色），供应商 RPM 有限，默认 2
+    llm_max_concurrency: int = Field(default=2, ge=1)
+    # 快模型（规划/路由/查询分析/改写）：为空时逐项回落 LLM_CHAT_MODEL / LLM_BASE_URL / LLM_API_KEY
+    llm_fast_model: str = ""
+    llm_fast_base_url: str = ""
+    llm_fast_api_key: str = ""
 
     # Embedding：默认调用硅基流动（SiliconFlow）的 OpenAI 兼容接口，
     # 进程内不加载本地模型，容器常驻内存约 100 MB。
@@ -65,7 +71,10 @@ class Settings(BaseSettings):
     chat_history_char_budget: int = 12000
     chat_tool_round_limit: int = 3
     chat_persist_retries: int = 2
-    chat_graph_engine: Literal["react", "legacy"] = "react"
+    chat_graph_engine: Literal["react", "v2", "legacy"] = "react"
+    chat_memory_ttl_seconds: int = Field(default=86400, ge=60)
+    chat_strict_verify_mode: Literal["append", "retry"] = "append"
+    chat_recovery_max_rounds: int = Field(default=1, ge=0, le=3)
     # pre_model_hook + agent + post_model_hook + tools = 4 supersteps/round; 3 rounds + final = 15
     chat_recursion_limit: int = 18
     chat_tool_timeout_seconds: float = 5.0
@@ -151,6 +160,8 @@ class Settings(BaseSettings):
     match_group_recall_enabled: bool = True
     match_group_size: int = 2
     match_cache_version: str = "v7"
+    rag_pipeline_version: Literal["v3", "v4"] = "v3"
+    rerank_doc_max_chars: int = Field(default=1000, ge=200, le=4000)
     # rerank 文档构造：summary_plus=摘要+描述+topics（默认，保住产品级细节词）
     rerank_doc_mode: str = "summary_plus"
 

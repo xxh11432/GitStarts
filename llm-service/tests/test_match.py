@@ -1,11 +1,15 @@
+import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from app.clients.backend import BackendError
 from app.clients.rerank import RerankError
 from app.clients.vector import VectorGroup, VectorHit, build_filter
 from app.core.config import Settings
+from app.graphs import match_graph
 from app.graphs.match_graph import (
     MatchError,
     MatchRunner,
@@ -30,6 +34,7 @@ from app.schemas.match import (
     Requirement,
     SubQuestionList,
 )
+from app.services.embedding import EmbeddingInputError
 
 USER_ID = 7
 
@@ -933,25 +938,471 @@ async def test_rerank_weighted_average_over_subquestions(settings: Settings) -> 
     assert candidates["foo/next"]["breakdown"]["semantic"] == pytest.approx(0.2)
 
 
-async def test_rerank_failure_keeps_zero_semantic(settings: Settings) -> None:
+async def test_rerank_failure_falls_back_to_normalized_rrf(settings: Settings) -> None:
     backend, vector, _ = _rerank_fixture()
-    runner = _runner(settings, backend, vector, FakeLlm(), reranker=BrokenReranker())  # type: ignore[arg-type]
+    runner = _runner(
+        settings, backend, vector, FakeLlm(), reranker=BrokenReranker()  # type: ignore[arg-type]
+    )
     events = await _collect(
         runner,
         MatchRequest(raw_text="AI 平台", structured=Requirement(goal="AI 平台")),
     )
 
+    assert runner.rerank_degraded is True
     assert runner.recall_stats["rerank_failed"] is True
     assert runner.recall_stats["rerank_scored"] == 0
+    assert runner.recall_stats["rerank_degraded"] is True
+
+    ordered = [event.data for event in events if event.name == "candidate"]
+    assert [item["repo"]["fullName"] for item in ordered] == [
+        "langgenius/dify",
+        "foo/next",
+    ]
+    semantics = [item["breakdown"]["semantic"] for item in ordered]
+    assert all(0.0 < score <= 1.0 for score in semantics)
+    assert semantics[0] == pytest.approx(1.0)
+    assert semantics[0] > semantics[1]
+    assert events[-1].data.get("rerank_degraded") is True
+
+
+
+# ============================================================================
+# W0-2：召回 / 重排并行化（embed_queries 批量、并发上限、顺序确定性、异常隔离）
+# ============================================================================
+
+
+class _ConcurrencyProbe:
+    """记录同时在途的调用数，用于断言并发确实发生且不超过信号量上限。"""
+
+    def __init__(self) -> None:
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def run(self, delay: float) -> None:
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        try:
+            await asyncio.sleep(delay)
+        finally:
+            self.in_flight -= 1
+
+
+class RecordingEmbedding:
+    def __init__(
+        self,
+        *,
+        batch_error: Exception | None = None,
+        bad_queries: set[str] | None = None,
+    ) -> None:
+        self.batch_calls: list[list[str]] = []
+        self.single_calls: list[str] = []
+        self._batch_error = batch_error
+        self._bad = bad_queries or set()
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.single_calls.append(text)
+        if text in self._bad:
+            raise EmbeddingInputError("bad input")
+        return [float(len(text)), 0.0, 1.0]
+
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        self.batch_calls.append(list(texts))
+        if self._batch_error is not None:
+            raise self._batch_error
+        return [[float(len(text)), 0.0, 1.0] for text in texts]
+
+
+class SingleOnlyEmbedding:
+    """旧式 embedding（只有 embed_query）：应回退为逐条并发调用。"""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def embed_query(self, text: str) -> list[float]:
+        self.calls.append(text)
+        return [0.1, 0.2, 0.3]
+
+
+def _runner_with(
+    settings: Settings,
+    *,
+    embedding: Any,
+    vector: Any = None,
+    backend: Any = None,
+    reranker: Any = None,
+) -> MatchRunner:
+    return MatchRunner(
+        settings=settings,
+        backend=backend or FakeBackend(),  # type: ignore[arg-type]
+        vector=vector or FakeVector([]),  # type: ignore[arg-type]
+        embedding=embedding,  # type: ignore[arg-type]
+        llm=FakeLlm(),
+        cache=FakeCache(),  # type: ignore[arg-type]
+        reranker=reranker,
+    )
+
+
+async def test_embed_queries_batches_all_sub_questions_in_one_call(settings: Settings) -> None:
+    embedding = RecordingEmbedding()
+    runner = _runner_with(settings, embedding=embedding)
+    queries = ["rag document qa", "pdf chat web ui", "self hosted knowledge base"]
+
+    pairs = await runner._embed_queries(queries)
+
+    assert embedding.batch_calls == [queries]
+    assert embedding.single_calls == []
+    assert [query for query, _ in pairs] == queries
+    assert [vector[0] for _, vector in pairs] == [float(len(q)) for q in queries]
+
+
+async def test_embed_queries_input_error_falls_back_per_query(settings: Settings) -> None:
+    embedding = RecordingEmbedding(
+        batch_error=EmbeddingInputError("bad input"), bad_queries={"bad query"}
+    )
+    runner = _runner_with(settings, embedding=embedding)
+
+    pairs = await runner._embed_queries(["good one", "bad query", "good two"])
+
+    # 单条坏输入只跳过该路，其余按原顺序保留（与串行逐条容错一致）
+    assert [query for query, _ in pairs] == ["good one", "good two"]
+    assert sorted(embedding.single_calls) == sorted(["good one", "bad query", "good two"])
+
+
+async def test_embed_queries_outage_does_not_retry_per_query(settings: Settings) -> None:
+    embedding = RecordingEmbedding(batch_error=RuntimeError("provider down"))
+    runner = _runner_with(settings, embedding=embedding)
+
+    assert await runner._embed_queries(["a query", "b query"]) == []
+    # 供应商整体不可用时不逐条重试，避免放大故障
+    assert embedding.single_calls == []
+
+
+async def test_embed_queries_falls_back_when_batch_api_missing(settings: Settings) -> None:
+    embedding = SingleOnlyEmbedding()
+    runner = _runner_with(settings, embedding=embedding)
+
+    pairs = await runner._embed_queries(["first query", "second query"])
+
+    assert [query for query, _ in pairs] == ["first query", "second query"]
+    assert sorted(embedding.calls) == ["first query", "second query"]
+
+
+async def test_embed_queries_malformed_batch_falls_back(settings: Settings) -> None:
+    class ShortBatchEmbedding(RecordingEmbedding):
+        async def embed_queries(self, texts: list[str]) -> list[list[float]]:
+            self.batch_calls.append(list(texts))
+            return [[0.1]]  # 条数与 query 不一致
+
+    embedding = ShortBatchEmbedding()
+    runner = _runner_with(settings, embedding=embedding)
+
+    pairs = await runner._embed_queries(["first query", "second query"])
+
+    assert [query for query, _ in pairs] == ["first query", "second query"]
+    assert len(embedding.single_calls) == 2
+
+
+class _OrderedGroupVector:
+    """按向量首元素返回不同分组；越靠前的 query 越慢完成，检验顺序不随完成次序抖动。"""
+
+    def __init__(self, groups_by_key: dict[float, list[VectorGroup]], delays: dict[float, float]):
+        self._groups = groups_by_key
+        self._delays = delays
+        self.probe = _ConcurrencyProbe()
+        self.completed: list[float] = []
+
+    async def search_groups(
+        self,
+        vector: list[float],
+        *,
+        limit: int,
+        group_size: int = 2,
+        query_filter: Any = None,
+    ) -> list[VectorGroup]:
+        key = vector[0]
+        await self.probe.run(self._delays.get(key, 0.0))
+        self.completed.append(key)
+        return self._groups.get(key, [])
+
+    async def search(
+        self, vector: list[float], *, limit: int, query_filter: Any = None
+    ) -> list[VectorHit]:
+        raise AssertionError("分组召回成功时不应回退到 chunk 召回")
+
+
+def _group(name: str, repo_id: int, section: str) -> VectorGroup:
+    return VectorGroup(
+        repo_id=repo_id,
+        full_name=name,
+        best_score=0.5,
+        hits=[
+            VectorHit(
+                repo_id=repo_id,
+                full_name=name,
+                score=0.5,
+                section=section,
+                content=section,
+                source_url="",
+            )
+        ],
+    )
+
+
+async def test_vector_channels_run_concurrently_with_deterministic_order(
+    settings: Settings,
+) -> None:
+    keys = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    groups = {
+        key: [
+            _group(f"repo/{int(key)}", int(key), f"s{int(key)}"),
+            _group("shared/x", 99, f"x{key}"),
+        ]
+        for key in keys
+    }
+    # 第一路最慢、最后一路最快：完成顺序与输入顺序相反
+    delays = {key: 0.01 * (len(keys) - index) for index, key in enumerate(keys)}
+    vector = _OrderedGroupVector(groups, delays)
+    runner = _runner_with(settings, embedding=FakeEmbedding(), vector=vector)
+
+    channels, hits_by_name, group_count = await runner._vector_channels(
+        [[key, 0.0] for key in keys], None
+    )
+
+    assert vector.completed != keys  # 确实乱序完成
+    assert channels == [[f"repo/{int(key)}", "shared/x"] for key in keys]
+    # 同名仓库的 hits 按 query 输入顺序合并，而非完成顺序
+    assert [hit.section for hit in hits_by_name["shared/x"]] == [f"x{key}" for key in keys]
+    assert group_count == 2 * len(keys)
+    assert 1 < vector.probe.max_in_flight <= match_graph.VECTOR_SEARCH_CONCURRENCY
+
+
+async def test_vector_channels_failure_keeps_vector_failed_semantics(settings: Settings) -> None:
+    class HalfBrokenVector:
+        async def search(
+            self, vector: list[float], *, limit: int, query_filter: Any = None
+        ) -> list[VectorHit]:
+            if vector[0] == 2.0:
+                raise RuntimeError("qdrant down")
+            return []
+
+    no_group = settings.model_copy(update={"match_group_recall_enabled": False})
+    runner = _runner_with(no_group, embedding=RecordingEmbedding(), vector=HalfBrokenVector())
+
+    with pytest.raises(RuntimeError):
+        await runner._vector_channels([[1.0], [2.0], [3.0]], None)
+
+    # RecordingEmbedding 向量首元素 = query 长度："bb" 命中故障路 → 整个向量通道降级
+    query_vectors, channels, hits, groups, failed = await runner._semantic_channels(
+        ["a", "bb", "ccc"], None
+    )
+    assert failed is True
+    assert [query for query, _ in query_vectors] == ["a", "bb", "ccc"]
+    assert channels == [] and not hits and groups == 0
+
+    ok_vectors, ok_channels, _, _, ok_failed = await runner._semantic_channels(
+        ["a", "ccc"], None
+    )
+    assert ok_failed is False and len(ok_vectors) == 2 and ok_channels == [[], []]
+
+
+class _RecordingLogger:
+    """替换模块 logger：避免 structlog 缓存 logger 导致 capture_logs 在全量运行时漏捕获。"""
+
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+
+    def _log(self, level: str, event: str, **kwargs: Any) -> None:
+        self.records.append({"level": level, "event": event, **kwargs})
+
+    def warning(self, event: str, **kwargs: Any) -> None:
+        self._log("warning", event, **kwargs)
+
+    def info(self, event: str, **kwargs: Any) -> None:
+        self._log("info", event, **kwargs)
+
+    def debug(self, event: str, **kwargs: Any) -> None:
+        self._log("debug", event, **kwargs)
+
+
+async def test_keyword_channel_concurrent_ordered_and_isolated(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = _ConcurrencyProbe()
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(match_graph, "logger", recorder)
+
+    class SlowKeywordBackend(FakeBackend):
+        async def search_repos(self, **kwargs: Any) -> list[dict[str, Any]]:
+            term = kwargs["q"]
+            index = int(term.split("-")[1])
+            # 越靠前的词越慢返回
+            await probe.run(0.01 * (6 - index))
+            if index == 2:
+                raise BackendError("upstream 503 secret-term", status=503)
+            return [
+                {"fullName": f"only/{index}", "description": "x"},
+                {"fullName": "shared/repo", "description": f"from-{index}"},
+            ]
+
+    backend = SlowKeywordBackend()
+    runner = _runner_with(settings, embedding=FakeEmbedding(), backend=backend)
+    requirement = Requirement(
+        search_query="term query",
+        keywords=["term-1", "term-2", "term-3", "term-4", "term-5"],
+    )
+    intent = match_graph.detect_intent("term query")
+
+    channel, repos = await runner._keyword_channel(
+        requirement, None, collect_hard_filters(requirement), intent
+    )
+    logs = recorder.records
+
+    assert 1 < probe.max_in_flight <= match_graph.KEYWORD_SEARCH_CONCURRENCY
+    # 名次相同（都是第 1 名）时按词序稳定；shared/repo 的元数据取第一个成功词
+    assert channel == ["only/1", "only/3", "only/4", "only/5", "shared/repo"]
+    assert repos[-1]["description"] == "from-1"
+    failures = [log for log in logs if log.get("event") == "keyword_search_failed"]
+    assert len(failures) == 1
+    assert failures[0]["status"] == 503
+    assert "secret-term" not in json.dumps(logs, ensure_ascii=False)
+
+
+async def test_recall_runs_vector_and_keyword_branches_concurrently(
+    settings: Settings,
+) -> None:
+    started: list[str] = []
+    gate = asyncio.Event()
+
+    class GateVector(FakeVector):
+        async def search(
+            self, vector: list[float], *, limit: int, query_filter: Any = None
+        ) -> list[VectorHit]:
+            started.append("vector")
+            await asyncio.wait_for(gate.wait(), timeout=1.0)
+            return _hits()
+
+    class GateBackend(FakeBackend):
+        async def search_repos(self, **kwargs: Any) -> list[dict[str, Any]]:
+            started.append("keyword")
+            gate.set()  # 若两路串行，向量分支会在此之前超时
+            return []
+
+    no_group = settings.model_copy(update={"match_group_recall_enabled": False})
+    runner = _runner_with(
+        no_group, embedding=FakeEmbedding(), vector=GateVector([]), backend=GateBackend()
+    )
+    requirement = Requirement(search_query="ai platform agent", keywords=["agent"])
+    outcome = await runner._recall(requirement, None, collect_hard_filters(requirement))
+
+    assert set(started) == {"vector", "keyword"}
+    assert outcome.vector_failed is False
+    assert "langgenius/dify" in (outcome.pool_names or [])
+
+
+class _SlowMultiQueryReranker:
+    enabled = True
+
+    def __init__(
+        self,
+        scores_by_query: dict[str, list[float]],
+        *,
+        delays: dict[str, float],
+        failing: set[str] | None = None,
+    ) -> None:
+        self._scores = scores_by_query
+        self._delays = delays
+        self._failing = failing or set()
+        self.probe = _ConcurrencyProbe()
+        self.completed: list[str] = []
+
+    async def score(self, query: str, documents: list[str]) -> list[float]:
+        await self.probe.run(self._delays.get(query, 0.0))
+        self.completed.append(query)
+        if query in self._failing:
+            raise RerankError("upstream 503")
+        return self._scores[query]
+
+
+async def test_rerank_concurrency_bounded_and_order_stable(settings: Settings) -> None:
+    backend, vector, _ = _rerank_fixture()
+    sub_questions = ["q one", "q two", "q three", "q four"]
+    scores = {
+        "q one": [0.9, 0.1],
+        "q two": [0.7, 0.3],
+        "q three": [0.2, 0.6],
+        "q four": [0.4, 0.4],
+    }
+    delays = {"q one": 0.04, "q two": 0.03, "q three": 0.02, "q four": 0.01}
+    reranker = _SlowMultiQueryReranker(scores, delays=delays)
+    runner = _runner(
+        settings, backend, vector, FakeLlm(), reranker=reranker  # type: ignore[arg-type]
+    )
+    events = await _collect(
+        runner,
+        MatchRequest(
+            raw_text="AI 平台",
+            structured=Requirement(search_query="AI platform", sub_questions=sub_questions),
+        ),
+    )
+
+    assert reranker.probe.max_in_flight == match_graph.RERANK_QUERY_CONCURRENCY
+    assert reranker.completed != sub_questions  # 完成顺序与 query 顺序不同
+    candidates = {
+        event.data["repo"]["fullName"]: event.data
+        for event in events
+        if event.name == "candidate"
+    }
+    # 等权平均（公式不变）：dify=(0.9+0.7+0.2+0.4)/4, next=(0.1+0.3+0.6+0.4)/4
+    assert candidates["langgenius/dify"]["breakdown"]["semantic"] == pytest.approx(0.55)
+    assert candidates["foo/next"]["breakdown"]["semantic"] == pytest.approx(0.35)
+    assert runner.recall_stats["rerank_failed"] is False
+    assert runner.rerank_degraded is False
+
+
+async def test_rerank_partial_failure_is_isolated(settings: Settings) -> None:
+    backend, vector, _ = _rerank_fixture()
+    scores = {"q one": [0.8, 0.2], "q two": [0.0, 0.0]}
+    reranker = _SlowMultiQueryReranker(
+        scores, delays={"q one": 0.02, "q two": 0.0}, failing={"q two"}
+    )
+    runner = _runner(
+        settings, backend, vector, FakeLlm(), reranker=reranker  # type: ignore[arg-type]
+    )
+    events = await _collect(
+        runner,
+        MatchRequest(
+            raw_text="AI 平台",
+            structured=Requirement(search_query="AI platform", sub_questions=["q one", "q two"]),
+        ),
+    )
 
     candidates = {
         event.data["repo"]["fullName"]: event.data
         for event in events
         if event.name == "candidate"
     }
-    # 接口失败时没有可用的语义分，全部回落到 fit 排序
-    assert all(
-        candidate["breakdown"]["semantic"] == pytest.approx(0.0)
-        for candidate in candidates.values()
-    )
+    # 失败路不参与加权：只剩 q one，按其权重归一化
+    assert candidates["langgenius/dify"]["breakdown"]["semantic"] == pytest.approx(0.8)
+    assert candidates["foo/next"]["breakdown"]["semantic"] == pytest.approx(0.2)
+    assert runner.recall_stats["rerank_failed"] is True
+    assert runner.recall_stats["rerank_scored"] == 2
+    # 部分失败不触发降级
+    assert runner.rerank_degraded is False
+    assert events[-1].data.get("rerank_degraded") is None
 
+
+async def test_gather_bounded_preserves_order_and_returns_exceptions() -> None:
+    probe = _ConcurrencyProbe()
+
+    async def job(index: int) -> int:
+        await probe.run(0.005 * (5 - index))
+        if index == 3:
+            raise ValueError("boom")
+        return index
+
+    results = await match_graph.gather_bounded([job(i) for i in range(5)], limit=2)
+
+    assert results[:3] == [0, 1, 2]
+    assert isinstance(results[3], ValueError)
+    assert results[4] == 4
+    assert probe.max_in_flight == 2

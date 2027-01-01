@@ -5,6 +5,7 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
 
 import httpx
@@ -16,6 +17,57 @@ logger = structlog.get_logger("embedding")
 
 _PASSAGE_PREFIX = "passage: "
 _QUERY_PREFIX = "query: "
+
+# 进程级连接池：索引/匹配会高频调用 embedding 接口，复用 keep-alive 连接避免重复 TLS 握手。
+# 每次请求仍显式传入 settings 中的超时，客户端默认值只是兜底。
+_HTTP_LIMITS = httpx.Limits(max_connections=32, max_keepalive_connections=16, keepalive_expiry=30.0)
+_HTTP_DEFAULT_TIMEOUT = httpx.Timeout(120.0)
+
+_http_client: httpx.AsyncClient | None = None
+_http_client_loop: asyncio.AbstractEventLoop | None = None
+_http_client_lock = threading.Lock()
+
+
+def _new_http_client() -> httpx.AsyncClient:
+    # 拒收所有 Cookie：保持与"每请求新建客户端"一致的无状态语义，避免供应商 Cookie 跨请求串用
+    jar = CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
+    return httpx.AsyncClient(limits=_HTTP_LIMITS, timeout=_HTTP_DEFAULT_TIMEOUT, cookies=jar)
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """返回绑定当前 event loop 的共享 AsyncClient；loop 切换或已关闭时懒重建。
+
+    httpx 连接绑定创建时的 event loop，跨 loop 复用会触发 "Event loop is closed"；
+    pytest-asyncio 每个用例、worker 多次 asyncio.run 都会换 loop，因此按 loop 检测。
+    """
+    global _http_client, _http_client_loop
+    loop = asyncio.get_running_loop()
+    with _http_client_lock:
+        client = _http_client
+        if client is None or client.is_closed or _http_client_loop is not loop:
+            if client is not None and not client.is_closed:
+                # 旧 loop 上的连接无法在当前 loop 关闭，只丢弃引用
+                logger.debug("embedding_http_client_rebound")
+            client = _new_http_client()
+            _http_client = client
+            _http_client_loop = loop
+        return client
+
+
+async def aclose_embedding_client() -> None:
+    """关闭共享连接池（幂等）；供应用 lifespan / worker 退出时调用。"""
+    global _http_client, _http_client_loop
+    with _http_client_lock:
+        client, owner_loop = _http_client, _http_client_loop
+        _http_client = None
+        _http_client_loop = None
+    if client is None or client.is_closed:
+        return
+    if owner_loop is asyncio.get_running_loop():
+        await client.aclose()
+    else:
+        # 属于其他（通常已关闭的）loop，跨 loop 关闭会报错，交给 GC 回收
+        logger.debug("embedding_http_client_dropped")
 
 
 @contextmanager
@@ -137,10 +189,10 @@ class EmbeddingService:
         headers = {"Authorization": f"Bearer {api_key}"}
         vectors: list[list[float]] = []
         batch = max(1, self._settings.embedding_batch_size)
-        async with httpx.AsyncClient(timeout=self._settings.request_timeout_seconds) as client:
-            for start in range(0, len(texts), batch):
-                chunk = texts[start : start + batch]
-                vectors.extend(await self._embed_batch(client, url, headers, chunk))
+        client = _get_http_client()
+        for start in range(0, len(texts), batch):
+            chunk = texts[start : start + batch]
+            vectors.extend(await self._embed_batch(client, url, headers, chunk))
         return vectors
 
     async def _embed_batch(
@@ -160,6 +212,7 @@ class EmbeddingService:
                 url,
                 headers=headers,
                 json={"model": self._settings.llm_embedding_model, "input": texts},
+                timeout=self._settings.request_timeout_seconds,
             )
             if response.status_code not in (429, 500, 502, 503, 504):
                 break

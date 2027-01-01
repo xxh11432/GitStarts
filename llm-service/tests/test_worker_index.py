@@ -285,3 +285,53 @@ async def test_full_pass_resumes_from_cursor(settings: Settings) -> None:
     )
     assert full_cursor not in cache.values
     assert backend.cursors == [0, 1, 2, 3]
+
+
+class CapturingEmbedding:
+    def __init__(self) -> None:
+        self.inputs: list[Any] = []
+
+    async def embed(self, chunks: list[Any]) -> dict[str, list[float]]:
+        self.inputs.extend(chunks)
+        return {chunk.chunk_hash: [0.1, 0.2] for chunk in chunks}
+
+
+async def test_context_header_is_embedding_only_and_point_ids_stay_stable(
+    settings: Settings,
+) -> None:
+    vector = FakeVector()
+    embedding = CapturingEmbedding()
+    repo = {
+        "repoId": 9,
+        "fullName": "owner/context",
+        "language": "Python",
+        "topics": ["ai", "search"],
+        "description": "A repository description",
+    }
+    raw = "## Install\n\n" + "\n\n".join(
+        f"Run command {index} to install dependencies and configure the service."
+        for index in range(40)
+    )
+    count = await index_readme(
+        settings,
+        vector,  # type: ignore[arg-type]
+        embedding,  # type: ignore[arg-type]
+        repo=repo,
+        content=raw,
+        sha="sha",
+        source_url="url",
+    )
+    assert count > 0
+    assert embedding.inputs
+    assert all("[repo] owner/context" in chunk.content for chunk in embedding.inputs)
+    assert all("[lang] Python" in chunk.content for chunk in embedding.inputs)
+    assert all("[desc] A repository description" in chunk.content for chunk in embedding.inputs)
+    assert all("[repo]" not in point.payload["content"] for point in vector.upserted)
+    again = build_points(
+        repo=repo,
+        chunks=chunk_markdown(raw),
+        vectors={chunk.chunk_hash: [0.1, 0.2] for chunk in chunk_markdown(raw)},
+        sha="sha",
+        source_url="url",
+    )
+    assert [point.point_id for point in again] == [point.point_id for point in vector.upserted]

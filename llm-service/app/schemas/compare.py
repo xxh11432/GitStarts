@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.schemas.health import CamelModel
 from app.schemas.match import Requirement
 
 SCHEMA_VERSION = "v1"
+SUMMARY_ONLY_NOTE = "仅依据摘要"
 
 DIMENSIONS: list[dict[str, str]] = [
     {"key": "positioning", "label": "定位与适用场景"},
@@ -22,6 +24,11 @@ DIMENSIONS: list[dict[str, str]] = [
 
 DIMENSION_KEYS = [dimension["key"] for dimension in DIMENSIONS]
 
+# W3-1：8 维分治数据源路由分组
+METADATA_DIMENSIONS: tuple[str, ...] = ("license", "activity")
+MANIFEST_FIRST_DIMENSIONS: tuple[str, ...] = ("tech_stack", "deploy")
+README_DIMENSIONS: tuple[str, ...] = ("positioning", "features", "extensibility", "risks")
+
 # 每个维度的检索式：用于在仓库 README / manifest 中找证据段落。
 DIMENSION_QUERIES: dict[str, str] = {
     "positioning": "项目定位 适用场景 目标用户 what is this project for use cases",
@@ -35,6 +42,22 @@ DIMENSION_QUERIES: dict[str, str] = {
 }
 
 
+def sanitize_http_url(value: Any) -> str | None:
+    """仅保留合法的 http(s) 绝对 URL，拦截 javascript:/data:/file: 等非安全协议。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return None
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return None
+    return text
+
+
 class CompareRequest(CamelModel):
     idea_id: int | None = None
     raw_text: str | None = Field(default=None, max_length=4000)
@@ -44,10 +67,18 @@ class CompareRequest(CamelModel):
 
 
 class CompareEvidence(CamelModel):
+    ev_id: str | None = None
     section: str = "README"
     snippet: str
     source_url: str | None = None
     chunk_type: str = "readme"
+    summary_only: bool = False
+    note: str | None = None
+
+    @field_validator("source_url", mode="before")
+    @classmethod
+    def _validate_source_url(cls, value: Any) -> str | None:
+        return sanitize_http_url(value)
 
 
 class CompareCell(CamelModel):
@@ -56,6 +87,9 @@ class CompareCell(CamelModel):
     value: str
     evidence: list[CompareEvidence] = Field(default_factory=list)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence_ids: list[str] = Field(default_factory=list)
+    summary_only: bool = False
+    note: str | None = None
 
 
 class CompareVerdict(CamelModel):
@@ -76,6 +110,7 @@ class LlmCell(CamelModel):
     key: str
     value: str = ""
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence_ids: list[str] = Field(default_factory=list)
     evidence_sections: list[str] = Field(default_factory=list, max_length=3)
 
 

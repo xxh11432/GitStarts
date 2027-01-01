@@ -12,7 +12,9 @@ from typing import Any
 import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableBinding
 
 from app.clients.backend import BackendClient, BackendError, QuotaExceededError
 from app.clients.llm import LlmNotConfiguredError, build_chat_model
@@ -21,8 +23,9 @@ from app.clients.rerank import RerankClient
 from app.clients.vector import VectorStore
 from app.core.config import Settings, get_settings
 from app.graphs.chat_graph import SYSTEM_PROMPT, TIMEOUT_TEXT, ChatRunner
+from app.graphs.chat_v2 import ChatV2Executor
 from app.graphs.memory import create_checkpointer, thread_id_for
-from app.graphs.react_executor import ReactChatExecutor
+from app.graphs.react_executor import ReactChatExecutor, unwrap_chat_model
 from app.graphs.state import ChatState
 from app.schemas.chat import ChatRequest
 from app.services.embedding import get_embedding_service
@@ -38,7 +41,7 @@ from app.services.quota import (
     settle_on_cancel,
     ticket_from,
 )
-from app.tools.repo_tools import TOOL_SCHEMAS, RepoToolExecutor, build_langchain_tools
+from app.tools.repo_tools import RepoToolExecutor, build_langchain_tools, build_tool_schemas
 
 logger = structlog.get_logger("chat")
 router = APIRouter()
@@ -53,12 +56,25 @@ def build_backend(settings: Settings) -> BackendClient:
 
 def build_llm(settings: Settings) -> Any:
     model = build_chat_model(settings)
-    schemas = [
-        tool
-        for tool in TOOL_SCHEMAS
-        if settings.chat_retrieve_enabled or tool["function"]["name"] != "retrieve_repos"
-    ]
-    return model.bind_tools(schemas)
+    return model.bind_tools(build_tool_schemas(settings))
+
+
+def tool_free_llm(llm: Any) -> Any:
+    """剥掉 build_llm 预绑定的 TOOL_SCHEMAS，供工具内部的结构化输出 / 改写调用使用。
+
+    MatchRunner 会直接 ``llm.ainvoke``（英文改写）与 ``with_structured_output``；若传入的是
+    ``bind_tools`` 后的 RunnableBinding，模型可能返回 tool_calls 而非文本 / JSON。
+    标准 BaseChatModel 走 unwrap_chat_model；非 BaseChatModel 测试替身剥离绑定后原样返回。
+    """
+    if not isinstance(llm, RunnableBinding):
+        return llm
+    unwrapped = unwrap_chat_model(llm)
+    if isinstance(unwrapped, BaseChatModel) and type(unwrapped).__name__ != "_ScriptedChatModel":
+        return unwrapped
+    current: Any = llm
+    while isinstance(current, RunnableBinding):
+        current = current.bound
+    return current
 
 
 @router.post("/chat/stream")
@@ -147,20 +163,15 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
         )
 
     use_react = settings.chat_graph_engine == "react"
-    vector: VectorStore | None = None
-    cache: CacheClient | None = None
-    checkpointer = None
-    if use_react:
-        need_vector = settings.chat_retrieve_enabled or settings.chat_doc_tool_enabled
-        vector = VectorStore(settings) if need_vector else None
-        cache = CacheClient(settings) if settings.chat_retrieve_enabled else None
-        checkpointer = create_checkpointer(settings)
-        embedding = get_embedding_service(settings) if vector is not None else None
-        reranker = RerankClient(settings) if settings.chat_retrieve_enabled else None
-    else:
-        embedding = None
-        reranker = None
+    use_v2 = settings.chat_graph_engine == "v2"
+    need_vector = settings.chat_retrieve_enabled or settings.chat_doc_tool_enabled
+    vector: VectorStore | None = VectorStore(settings) if need_vector else None
+    cache: CacheClient | None = CacheClient(settings) if settings.chat_retrieve_enabled else None
+    checkpointer = create_checkpointer(settings) if use_react else None
+    embedding = get_embedding_service(settings) if vector is not None else None
+    reranker = RerankClient(settings) if settings.chat_retrieve_enabled else None
 
+    raw_llm = tool_free_llm(llm)
     tool_executor = RepoToolExecutor(
         backend,
         settings=settings,
@@ -168,11 +179,16 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
         embedding=embedding,
         reranker=reranker,
         cache=cache,
-        llm=llm if use_react else None,
+        llm=raw_llm,
+        disable_intent_hijack=use_v2,
         user_query=user_text,
         user_id=user_id,
     )
 
+    react_executor = None
+    v2_executor = None
+    legacy_runner: ChatRunner | None = None
+    legacy_state: ChatState | None = None
     if use_react:
         lc_tools = build_langchain_tools(tool_executor, settings)
         react_executor = ReactChatExecutor(
@@ -182,10 +198,15 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             checkpointer=checkpointer,
             retries=settings.llm_max_retries,
         )
-        legacy_runner: ChatRunner | None = None
-        legacy_state: ChatState | None = None
+    elif use_v2:
+        v2_executor = ChatV2Executor(
+            raw_llm=raw_llm,
+            tools=tool_executor,
+            settings=settings,
+            conversation_id=conversation_id,
+            request_id=request_id,
+        )
     else:
-        react_executor = None
         legacy_state = ChatState(
             messages=_build_legacy_messages(body, settings.chat_history_limit),
             tool_budget=settings.chat_tool_round_limit,
@@ -197,6 +218,7 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             retries=settings.llm_max_retries,
         )
 
+    executor = react_executor or v2_executor
     thread_id = thread_id_for(conversation_id, user_id=user_id, turn_id=turn_id)
     user_dedup = f"{turn_id}:user"
     assistant_dedup = f"{turn_id}:assistant"
@@ -252,11 +274,20 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
                         turn_id=turn_id,
                         resume_state=resume_state,
                     )
+                elif v2_executor is not None:
+                    stream = v2_executor.run(history=_build_react_messages(body), turn_id=turn_id)
                 else:
                     assert legacy_runner is not None
                     stream = legacy_runner.run()
 
                 async for event in stream:
+                    # Legacy 文档工具只持久化引用，保持其原有 SSE 序列。
+                    if (
+                        legacy_state is not None
+                        and event.name == "repos"
+                        and legacy_state.tool_trace[-1]["name"] == "search_repo_docs"
+                    ):
+                        continue
                     if event.name == "delta" and first_token_ms is None:
                         first_token_ms = int((time.perf_counter() - started) * 1000)
                     yield _sse(event.name, event.data)
@@ -267,10 +298,10 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
             yield _sse("error", {"code": "timeout", "message": TIMEOUT_TEXT})
         except asyncio.CancelledError:
             logger.info("chat_cancelled", conversation_id=conversation_id)
-            if react_executor is not None:
-                answer_now = react_executor.answer
-                t_in = react_executor.tokens_in
-                t_out = react_executor.tokens_out
+            if executor is not None:
+                answer_now = executor.answer
+                t_in = executor.tokens_in
+                t_out = executor.tokens_out
             else:
                 assert legacy_runner is not None and legacy_state is not None
                 answer_now = legacy_runner.answer
@@ -299,14 +330,14 @@ async def chat_stream(request: Request, body: ChatRequest) -> Any:
                 await user_persist_task
 
             took_ms = int((time.perf_counter() - started) * 1000)
-            if react_executor is not None:
-                answer = react_executor.answer
-                tokens_in = react_executor.tokens_in
-                tokens_out = react_executor.tokens_out
-                refs = react_executor.refs
-                tool_trace = react_executor.tool_trace
-                rounds = react_executor.rounds
-                rewritten = react_executor.rewritten
+            if executor is not None:
+                answer = executor.answer
+                tokens_in = executor.tokens_in
+                tokens_out = executor.tokens_out
+                refs = executor.refs
+                tool_trace = executor.tool_trace
+                rounds = executor.rounds
+                rewritten = executor.rewritten
             else:
                 assert legacy_runner is not None and legacy_state is not None
                 answer = legacy_runner.answer

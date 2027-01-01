@@ -152,7 +152,7 @@ def unwrap_chat_model(raw_llm: Any) -> Any:
         current = current.bound
     if isinstance(current, BaseChatModel):
         return current
-    return _ScriptedChatModel(inner=raw_llm)
+    return _ScriptedChatModel(inner=current)
 
 
 def _count_chars(messages: list[BaseMessage] | BaseMessage) -> int:
@@ -412,6 +412,9 @@ def _build_stategraph_fallback(
             "tool_rounds",
             "emitted_rounds",
             "budget_exhausted",
+            # post_model_hook 累计的 token 用量必须同步回状态，否则断点恢复时从 0 重算
+            "tokens_in",
+            "tokens_out",
         )
         for key in state_keys:
             if key in prep:
@@ -464,6 +467,7 @@ class ReactChatExecutor:
         self.tool_trace: list[dict[str, Any]] = []
         self.tokens_in = 0
         self.tokens_out = 0
+        # 实际 LLM 生成轮数：每次 agent 节点执行 + 预算耗尽后的兜底生成各计 1 轮
         self.rounds = 0
         self.rewritten = False
         self.resumed = False
@@ -596,7 +600,6 @@ class ReactChatExecutor:
                         stage = "answering" if self.tool_trace else "thinking"
                         if stage != last_stage:
                             last_stage = stage
-                            self.rounds += 1
                             yield ChatEvent("status", {"stage": stage})
 
                     elif kind == "on_chat_model_stream":
@@ -610,6 +613,12 @@ class ReactChatExecutor:
                             yield ChatEvent("delta", {"text": text})
 
                     elif kind == "on_chat_model_end":
+                        if (
+                            node == "agent"
+                            and _REWRITE_TAG not in tags
+                            and _FALLBACK_TAG not in tags
+                        ):
+                            self.rounds += 1
                         output = (event.get("data") or {}).get("output")
                         t_in, t_out = _usage(output)
                         self.tokens_in += t_in
@@ -695,10 +704,12 @@ class ReactChatExecutor:
             *trimmed,
             SystemMessage(content=BUDGET_FALLBACK_PROMPT),
         ]
+        emitted_fallback = False
         try:
             async for chunk in self._model.astream(
                 fallback_msgs, config={"tags": [_FALLBACK_TAG]}
             ):
+                emitted_fallback = True
                 t_in, t_out = _usage(chunk)
                 self.tokens_in += t_in
                 self.tokens_out += t_out
@@ -706,9 +717,14 @@ class ReactChatExecutor:
                 if text:
                     self._answer_parts.append(text)
                     yield ChatEvent("delta", {"text": text})
+            self.rounds += 1
         except asyncio.CancelledError:
+            if emitted_fallback:
+                self.rounds += 1
             raise
         except Exception as exc:
+            if emitted_fallback:
+                self.rounds += 1
             logger.warning("budget_fallback_failed", error=type(exc).__name__)
             if not self._answer_parts:
                 self._append_fallback(TOOL_BUDGET_TEXT)
@@ -717,6 +733,7 @@ class ReactChatExecutor:
     def _hydrate_from_saved(self, values: dict[str, Any]) -> None:
         self.tokens_in = int(values.get("tokens_in") or 0)
         self.tokens_out = int(values.get("tokens_out") or 0)
+        self.rounds = int(values.get("emitted_rounds") or 0)
         self.rewritten = bool(values.get("standalone_query"))
         for msg in values.get("messages") or []:
             if isinstance(msg, ToolMessage):

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
 import re
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -17,7 +18,7 @@ import structlog
 
 from app.clients.backend import BackendClient, BackendError
 from app.clients.redis import CacheClient
-from app.clients.rerank import RerankClient, RerankError
+from app.clients.rerank import RerankClient
 from app.clients.vector import VectorHit, VectorStore, build_filter
 from app.core.config import Settings
 from app.schemas.match import (
@@ -31,7 +32,7 @@ from app.schemas.match import (
     Requirement,
     SubQuestionList,
 )
-from app.services.embedding import EmbeddingService
+from app.services.embedding import EmbeddingInputError, EmbeddingService
 from app.services.intent_routing import CatalogIntent, detect_intent
 from app.services.query_terms import (
     has_english,
@@ -42,6 +43,45 @@ from app.services.query_terms import (
 from app.services.usage import UsageCollector
 
 logger = structlog.get_logger("match_graph")
+
+# 召回/重排并发上限：子问题最多 4 条、BM25 规范词最多 5 条，上限只是防御性保护。
+# rerank 单条 query 内部还会按 rerank_batch_size 再并发分批，因此 query 级并发压低到 2，
+# 避免瞬时冲击供应商（60 候选 / 32 每批 → 单 query 2 个请求，峰值约 4 个请求）。
+EMBED_FALLBACK_CONCURRENCY = 4
+VECTOR_SEARCH_CONCURRENCY = 4
+KEYWORD_SEARCH_CONCURRENCY = 5
+RERANK_QUERY_CONCURRENCY = 2
+
+
+async def gather_bounded[T](
+    awaitables: Sequence[Awaitable[T]], *, limit: int
+) -> list[T | BaseException]:
+    """受信号量保护的并发执行：结果严格按输入顺序返回，异常作为结果值返回（不中断其他路）。
+
+    调用方必须按索引顺序消费结果，保证 RRF 融合、hits 合并与加权求和不受完成顺序影响。
+    """
+    semaphore = asyncio.Semaphore(max(1, limit))
+
+    async def run(awaitable: Awaitable[T]) -> T:
+        async with semaphore:
+            return await awaitable
+
+    return list(
+        await asyncio.gather(*(run(item) for item in awaitables), return_exceptions=True)
+    )
+
+
+def _valid_vectors(vectors: object, expected: int) -> bool:
+    """批量 embedding 结果必须是与 query 等长、逐条为非空数值列表的 list。"""
+    if not isinstance(vectors, list) or len(vectors) != expected:
+        return False
+    return all(isinstance(vector, list) and vector for vector in vectors)
+
+
+def _raise_if_cancelled(result: object) -> None:
+    """取消/退出类 BaseException 不属于单路失败，必须继续向上抛。"""
+    if isinstance(result, BaseException) and not isinstance(result, Exception):
+        raise result
 
 PARSE_PROMPT = """你是开源选型需求分析助手。
 把用户想法压缩成可检索需求，并把术语统一成 GitHub 常用表达。
@@ -392,13 +432,11 @@ SUBQUESTION_SIMPLE_MAX = 2
 SUBQUESTION_COMPLEX_MAX = 4
 
 
-def fuse_recall_rankings(
+def weighted_rrf_scores(
     rankings: list[list[str]],
     weights: list[float],
-    *,
-    limit: int,
-) -> list[str]:
-    """多路加权 RRF：rankings 与 weights 一一对应，只保留前 limit 个仓库。"""
+) -> dict[str, float]:
+    """多路加权 RRF 原始分：与 fuse_recall_rankings 共用同一公式（weight / (RRF_K + rank)）。"""
     if len(rankings) != len(weights):
         raise ValueError("rankings 与 weights 数量必须一致")
     scores: dict[str, float] = {}
@@ -409,8 +447,31 @@ def fuse_recall_rankings(
                 continue
             seen.add(name)
             scores[name] = scores.get(name, 0.0) + weight / (RRF_K + rank)
+    return scores
+
+
+def fuse_recall_rankings(
+    rankings: list[list[str]],
+    weights: list[float],
+    *,
+    limit: int,
+) -> list[str]:
+    """多路加权 RRF：rankings 与 weights 一一对应，只保留前 limit 个仓库。"""
+    scores = weighted_rrf_scores(rankings, weights)
     ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     return [name for name, _ in ordered[: max(1, limit)]]
+
+
+def normalize_rrf_scores(names: list[str], scores: dict[str, float]) -> dict[str, float]:
+    """rerank 全败时的降级语义分：按最大值归一化到 [0, 1]，保持 RRF 相对顺序。
+
+    最大值 <= 0（全 0 / 缺分）时全部返回 0.0；单元素且分数 > 0 时为 1.0。
+    """
+    raw = {name: max(0.0, float(scores.get(name, 0.0))) for name in names}
+    top = max(raw.values(), default=0.0)
+    if top <= 0.0:
+        return {name: 0.0 for name in names}
+    return {name: _clamp(value / top) for name, value in raw.items()}
 
 
 def build_rerank_document(
@@ -444,6 +505,8 @@ class RecallOutcome:
     pool_names: list[str] | None = None
     rerank_scored: int = 0
     rerank_failed: bool = False
+    # rerank 全部失败时 semantic 改用归一化 RRF（不再静默停在 0.0）
+    rerank_degraded: bool = False
 
 
 def evaluate_condition(
@@ -897,7 +960,151 @@ async def split_sub_questions(
         return []
 
 
+
+def build_evidence_aligned_reasons(
+    requirement: Requirement,
+    candidate: Candidate | dict[str, Any],
+    hits: Sequence[VectorHit | dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Use only the candidate's own numbered excerpts for citations, never vector proximity."""
+    payload = candidate.model_dump() if isinstance(candidate, Candidate) else candidate
+    repo = payload.get("repo", payload)
+    evidence = payload.get("evidence") or []
+    sources = []
+    for hit in hits:
+        if isinstance(hit, VectorHit):
+            if hit.full_name != repo.get("fullName"):
+                continue
+            hit = next(
+                (
+                    ev
+                    for ev in evidence
+                    if ev.get("snippet") and hit.content.startswith(ev["snippet"])
+                ),
+                {},
+            )
+        source_name = hit.get("full_name") or hit.get("fullName")
+        if source_name and source_name != repo.get("fullName"):
+            continue
+        source_id = hit.get("repo_id") or hit.get("repoId")
+        if source_id and repo.get("id") and source_id != repo["id"]:
+            continue
+        ev_id = hit.get("ev_id") or hit.get("evId")
+        text = hit.get("snippet") or hit.get("content")
+        if ev_id and text:
+            sources.append((ev_id, text))
+
+    fields = {
+        "language": "language",
+        "platform": "platform",
+        "license": "license",
+        "category": "category",
+        "min_stars": "stars",
+        "active_within_days": "pushedAt",
+        "pool_type": "poolType",
+        "track": "track",
+        "has_docker_compose": "hasDockerCompose",
+    }
+    conditions = _dedupe_conditions(
+        [
+            *requirement.must,
+            *requirement.should,
+            *(Condition(key="capability", value=q) for q in requirement.sub_questions),
+        ]
+    )
+    if not conditions and (requirement.search_query or requirement.goal):
+        conditions = [Condition(key="goal", value=requirement.search_query or requirement.goal)]
+    reasons = []
+    for condition in conditions:
+        key, value = condition.key.lower(), condition.value
+        status, ev_id, snippet = "unknown", None, ""
+        if key in fields:
+            field = fields[key]
+            actual = repo.get(field)
+            if key == "has_docker_compose" and actual is None:
+                actual = (repo.get("localSignals") or {}).get(field)
+            if key == "track" and repo.get("tracks"):
+                actual = repo["tracks"]
+            if actual is not None and actual != "":
+                if key in {"pool_type", "track", "has_docker_compose"}:
+                    status = (
+                        "hit"
+                        if value in (actual if isinstance(actual, list) else [actual])
+                        else "miss"
+                    )
+                else:
+                    status = evaluate_condition(condition, repo, "").status
+                if status != "unknown":
+                    snippet = f"{field}={actual}"
+                    ev_id = next(
+                        (eid for eid, text in sources if snippet in text.splitlines()), None
+                    )
+        else:
+            terms = [value] if isinstance(value, str) else []
+            if isinstance(value, bool) and value:
+                terms = [key.replace("_", " ")]
+                if key in {"self_hosted", "self-hosted"}:
+                    terms = ["self-hosted", "self hosted", "自托管"]
+            for eid, text in sources:
+                for term in terms:
+                    if not term.strip():
+                        continue
+                    match = re.search(
+                        r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text, re.IGNORECASE
+                    )
+                    if match:
+                        prefix = text[max(0, match.start() - 40) : match.start()]
+                        negated = re.search(
+                            r"(?:\bno\b|\bnot\b|\bwithout\b|不支持|没有)(?:\s+\w+){0,3}\s*$",
+                            prefix,
+                            re.IGNORECASE,
+                        )
+                        suffix = text[match.end() : match.end() + 40]
+                        negated = negated or re.match(
+                            r"\s*(?:(?:is|are)\s+)?(?:not supported|unsupported|不支持)",
+                            suffix,
+                            re.IGNORECASE,
+                        )
+                        status = "miss" if negated else "hit"
+                        ev_id = eid
+                        snippet = text[max(0, match.start() - 40) : match.end() + 80]
+                        break
+                if ev_id:
+                    break
+        reasons.append(
+            {
+                "key": condition.key,
+                "value": value,
+                "status": status,
+                "ev_id": ev_id,
+                "snippet": snippet,
+            }
+        )
+    return reasons
+
+
+def apply_anti_domain_penalty(
+    score: float,
+    repo: dict[str, Any],
+    anti_domains: Sequence[str],
+    *,
+    enable_anti_domain_penalty: bool = False,
+) -> float:
+    """Opt-in ablation only. Never exclude a repository on a domain prediction."""
+    if enable_anti_domain_penalty and anti_domains:
+        text = f"{repo.get('repoSummary') or ''} {_repo_text(repo, [])}"
+        if any(
+            re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.I)
+            for term in anti_domains
+            if term.strip()
+        ):
+            return score * 0.7
+    return score
+
+
 class MatchRunner:
+    enable_anti_domain_penalty: bool = False
+
     def __init__(
         self,
         *,
@@ -921,6 +1128,8 @@ class MatchRunner:
         self.cached = False
         # 最近一次召回诊断（仅进程内使用，不进入 SSE 契约）
         self.recall_stats: dict[str, Any] = {}
+        # 最近一次召回是否因 rerank 全败而降级为归一化 RRF 分
+        self.rerank_degraded = False
 
     @property
     def tokens_in(self) -> int:
@@ -948,6 +1157,7 @@ class MatchRunner:
         cached = await self._cache.get_json(cache_key) if self._cache else None
         if cached:
             self.cached = True
+            self.rerank_degraded = bool(cached.get("rerank_degraded"))
             requirement = Requirement.model_validate(cached["requirement"])
             self.idea_id = cached.get("ideaId")
             yield MatchEvent(
@@ -961,15 +1171,20 @@ class MatchRunner:
             ]
             for item in visible:
                 yield MatchEvent("candidate", item)
-            yield MatchEvent(
-                "done",
-                {
-                    "total": len(visible),
-                    "tookMs": int((time.perf_counter() - started) * 1000),
-                    "ideaId": self.idea_id,
-                    "cached": True,
-                },
-            )
+            done_cached: dict[str, Any] = {
+                "total": len(visible),
+                "tookMs": int((time.perf_counter() - started) * 1000),
+                "ideaId": self.idea_id,
+                "cached": True,
+            }
+            if self.rerank_degraded:
+                done_cached["rerank_degraded"] = True
+            yield MatchEvent("done", done_cached)
+            return
+
+        if getattr(self._settings, "rag_pipeline_version", "v3") == "v4":
+            async for event in self._run_v4_match(request, user_id, limit, cache_key, started):
+                yield event
             return
 
         yield MatchEvent("status", {"stage": "filtering"})
@@ -1027,44 +1242,124 @@ class MatchRunner:
             route_weights=recall.route_weights,
             rerank_scored=recall.rerank_scored,
             rerank_failed=recall.rerank_failed,
+            rerank_degraded=recall.rerank_degraded,
             final_count=len(final),
             took_ms=int((time.perf_counter() - started) * 1000),
         )
-        self.recall_stats = {
-            "vector_groups": recall.vector_groups,
-            "vector_repos": recall.vector_repos,
-            "keyword_repos": recall.keyword_repos,
-            "pool_size": len(candidates),
-            "query_count": recall.query_count,
-            "sub_question_count": recall.sub_question_count,
-            "route_weights": recall.route_weights or [],
-            "rerank_scored": recall.rerank_scored,
-            "rerank_failed": recall.rerank_failed,
-            "final_count": len(final),
-            "pool_names": recall.pool_names or [],
-        }
+        self._record_recall_stats(
+            recall, pool_size=len(candidates), final_count=len(final)
+        )
 
         payloads = [candidate.model_dump(by_alias=True) for candidate in final]
         if self._cache and payloads:
+            cache_payload: dict[str, Any] = {
+                "requirement": requirement.model_dump(),
+                "ideaId": self.idea_id,
+                "candidates": payloads,
+            }
+            if recall.rerank_degraded:
+                cache_payload["rerank_degraded"] = True
             await self._cache.set_json(
                 cache_key,
-                {
-                    "requirement": requirement.model_dump(),
-                    "ideaId": self.idea_id,
-                    "candidates": payloads,
-                },
+                cache_payload,
                 self._settings.match_cache_ttl_seconds,
             )
 
         for candidate in payloads:
             yield MatchEvent("candidate", candidate)
+        done_payload: dict[str, Any] = {
+            "total": len(payloads),
+            "tookMs": int((time.perf_counter() - started) * 1000),
+            "ideaId": self.idea_id,
+            "cached": False,
+        }
+        if recall.rerank_degraded:
+            done_payload["rerank_degraded"] = True
+        yield MatchEvent("done", done_payload)
+
+    def _v4_engine(self, *, use_cache: bool = False):
+        from app.retrieval import RetrievalEngine
+
+        engine = RetrievalEngine(
+            settings=self._settings,
+            backend=self._backend,
+            vector=self._vector,
+            embedding=self._embedding,
+            llm=self._llm,
+            reranker=self._reranker,
+            cache=self._cache if use_cache else None,
+        )
+        engine.enable_anti_domain_penalty = self.enable_anti_domain_penalty
+        return engine
+
+    def _record_v4(self, result: Any) -> None:
+        self.recall_stats = result.diagnostics.recall_stats
+        self.rerank_degraded = result.rerank_degraded
+        self._usage.tokens_in += result.diagnostics.tokens_in
+        self._usage.tokens_out += result.diagnostics.tokens_out
+
+    async def _run_v4_match(
+        self,
+        request: MatchRequest,
+        user_id: int,
+        limit: int,
+        cache_key: str,
+        started: float,
+    ) -> AsyncIterator[MatchEvent]:
+        yield MatchEvent("status", {"stage": "filtering"})
+        raw = (request.raw_text or "").strip()
+        structured = request.structured
+        self.idea_id = request.idea_id
+        if self.idea_id is not None:
+            try:
+                idea = await self._backend.get_idea(self.idea_id, user_id=user_id)
+            except BackendError as exc:
+                raise MatchError("想法不存在或无权访问", code="idea_not_found") from exc
+            stored_raw = str(idea.get("rawText") or "")
+            if structured is None and (not raw or raw == stored_raw) and idea.get("structured"):
+                structured = Requirement.model_validate(idea["structured"])
+            raw = raw or stored_raw
+        if not raw and not structured:
+            raise MatchError("缺少想法描述", code="empty_requirement")
+        yield MatchEvent("status", {"stage": "retrieving"})
+        result = await self._v4_engine().retrieve(
+            query=raw,
+            user_id=user_id,
+            mode="match_full",
+            structured=structured,
+            limit=limit,
+        )
+        self._record_v4(result)
+        requirement = result.requirement.model_dump()
+        if self.idea_id is not None:
+            if idea.get("structured") != requirement:
+                await self._backend.update_idea(self.idea_id, requirement)
+        elif raw:
+            self.idea_id = await self._backend.create_idea(
+                user_id=user_id,
+                raw_text=raw,
+                structured=requirement,
+            )
+        parsed = {"requirement": requirement, "ideaId": self.idea_id}
+        yield MatchEvent("parsed", parsed)
+        yield MatchEvent("status", {"stage": "reranking"})
+        if self._cache and result.candidates and not result.diagnostics.degraded:
+            await self._cache.set_json(
+                cache_key,
+                {**parsed, "candidates": result.candidates},
+                self._settings.match_cache_ttl_seconds,
+            )
+        for item in result.candidates:
+            yield MatchEvent("candidate", item)
         yield MatchEvent(
             "done",
             {
-                "total": len(payloads),
-                "tookMs": int((time.perf_counter() - started) * 1000),
+                "total": len(result.candidates),
                 "ideaId": self.idea_id,
                 "cached": False,
+                "tookMs": int((time.perf_counter() - started) * 1000),
+                "degraded": result.diagnostics.degraded,
+                "rerank_degraded": result.rerank_degraded,
             },
         )
 
@@ -1081,6 +1376,15 @@ class MatchRunner:
         limit: int = 6,
     ) -> tuple[list[dict[str, Any]], Requirement]:
         """供 chat 的 retrieve_repos 工具复用的固定召回流水线（不落 idea、不走 SSE）。"""
+        if getattr(self._settings, "rag_pipeline_version", "v3") == "v4":
+            result = await self._v4_engine(use_cache=True).retrieve(
+                mode="chat_fast", query=raw_text, user_id=user_id, catalog=catalog, limit=limit,
+                filters={"language": language, "license": license, "min_stars": min_stars,
+                         "platform": platform},
+            )
+            self._record_v4(result)
+            return result.candidates, result.requirement
+
         text = raw_text.strip()
         must: list[Condition] = []
         if language:
@@ -1101,6 +1405,7 @@ class MatchRunner:
             cache_key = self._cache_key(synthetic_req, user_id, effective_limit)
             cached = await self._cache.get_json(cache_key)
             if cached and isinstance(cached.get("candidates"), list):
+                self.rerank_degraded = bool(cached.get("rerank_degraded"))
                 req_obj = Requirement.model_validate(cached.get("requirement") or {})
                 visible = [
                     item for item in cached["candidates"] if intent.accepts(item.get("repo") or {})
@@ -1148,18 +1453,46 @@ class MatchRunner:
             scored.append((_clamp(semantic), candidate))
         scored.sort(key=lambda item: (item[0], item[1].breakdown.semantic), reverse=True)
         final = [candidate for _, candidate in scored[:effective_limit]]
+        self._record_recall_stats(
+            recall, pool_size=len(candidates), final_count=len(final)
+        )
         payloads = [candidate.model_dump(by_alias=True) for candidate in final]
         if cacheable and self._cache and payloads:
+            cache_payload = {
+                "requirement": requirement.model_dump(),
+                "ideaId": None,
+                "candidates": payloads,
+            }
+            if recall.rerank_degraded:
+                cache_payload["rerank_degraded"] = True
             await self._cache.set_json(
                 self._cache_key(synthetic_req, user_id, effective_limit),
-                {
-                    "requirement": requirement.model_dump(),
-                    "ideaId": None,
-                    "candidates": payloads,
-                },
+                cache_payload,
                 self._settings.match_cache_ttl_seconds,
             )
         return payloads, requirement
+
+    def _record_recall_stats(
+        self,
+        recall: RecallOutcome,
+        *,
+        pool_size: int,
+        final_count: int,
+    ) -> None:
+        self.recall_stats = {
+            "vector_groups": recall.vector_groups,
+            "vector_repos": recall.vector_repos,
+            "keyword_repos": recall.keyword_repos,
+            "pool_size": pool_size,
+            "query_count": recall.query_count,
+            "sub_question_count": recall.sub_question_count,
+            "route_weights": recall.route_weights or [],
+            "rerank_scored": recall.rerank_scored,
+            "rerank_failed": recall.rerank_failed,
+            "rerank_degraded": recall.rerank_degraded,
+            "final_count": final_count,
+            "pool_names": recall.pool_names or [],
+        }
 
     async def _resolve_requirement(self, request: MatchRequest, user_id: int) -> Requirement:
         idea: dict[str, Any] | None = None
@@ -1294,6 +1627,7 @@ class MatchRunner:
     ) -> RecallOutcome:
         """仓库级多路召回：每个子问题各召回 60，加权 RRF 后取前 60。"""
         intent = catalog or detect_intent(raw_text or requirement.goal)
+        self.rerank_degraded = False
         if intent.rank_type:
             try:
                 rows = await self._backend.get_rank(
@@ -1318,17 +1652,6 @@ class MatchRunner:
                 pool_names=list(ranked),
             )
         queries = build_semantic_queries(requirement)
-        query_vectors: list[tuple[str, list[float]]] = []
-        for query in queries:
-            try:
-                query_vectors.append((query, await self._embedding.embed_query(query)))
-            except Exception as exc:
-                logger.warning("embed_query_failed", error=type(exc).__name__)
-        vector_failed = not query_vectors
-
-        hits_by_name: dict[str, list[VectorHit]] = defaultdict(list)
-        channels: list[list[str]] = []
-        group_count = 0
         catalog_only = self._settings.catalog_filter_in_catalog
         # repo_chunks has no V2 keys before cutover. Filter its hydrated records instead.
         v2_payload = catalog_only or self._settings.qdrant_collection != "repo_chunks"
@@ -1339,19 +1662,21 @@ class MatchRunner:
             **(intent.vector_params() if v2_payload else {}),
         )
 
-        if query_vectors:
-            try:
-                channels, hits_by_name, group_count = await self._vector_channels(
-                    [vector for _, vector in query_vectors], query_filter
-                )
-            except MatchError:
-                raise
-            except Exception as exc:
-                logger.warning("vector_recall_failed", error=type(exc).__name__)
-                vector_failed = True
-                hits_by_name = defaultdict(list)
-
-        keyword_ranking, _ = await self._keyword_channel(requirement, raw_text, filters, intent)
+        # 语义通道（embedding → 向量检索）与 BM25 通道互不依赖：两路并发，
+        # 结果按固定位置解包，融合顺序与串行实现一致。
+        semantic_result, keyword_result = await asyncio.gather(
+            self._semantic_channels(queries, query_filter),
+            self._keyword_channel(requirement, raw_text, filters, intent),
+            return_exceptions=True,
+        )
+        _raise_if_cancelled(semantic_result)
+        _raise_if_cancelled(keyword_result)
+        if isinstance(semantic_result, BaseException):
+            raise semantic_result
+        if isinstance(keyword_result, BaseException):
+            raise keyword_result
+        query_vectors, channels, hits_by_name, group_count, vector_failed = semantic_result
+        keyword_ranking, _ = keyword_result
         query_rankings = channels[: len(query_vectors)]
         if query_rankings:
             query_weight = QUERY_GROUP_WEIGHT / len(query_rankings)
@@ -1385,6 +1710,22 @@ class MatchRunner:
         rerank_scored, rerank_failed = await self._apply_rerank(
             requirement, raw_text, candidates
         )
+        # rerank 全部失败：不让 semantic 停在 0.0（否则 fit 退化为纯体量分并误触发联网补充），
+        # 改用归一化 RRF 保序并显式标记降级；rerank 成功路径不受影响。
+        rerank_degraded = rerank_failed and rerank_scored == 0 and bool(candidates)
+        if rerank_degraded:
+            fallback = normalize_rrf_scores(
+                list(candidates), weighted_rrf_scores(route_rankings, route_weights)
+            )
+            for name, (repo, _, hits) in list(candidates.items()):
+                candidates[name] = (repo, fallback.get(name, 0.0), hits)
+            logger.warning(
+                "rerank_degraded",
+                rerank_degraded=True,
+                fallback="normalized_rrf",
+                candidates=len(candidates),
+            )
+        self.rerank_degraded = rerank_degraded
 
         return RecallOutcome(
             candidates=candidates,
@@ -1398,6 +1739,7 @@ class MatchRunner:
             pool_names=list(candidates),
             rerank_scored=rerank_scored,
             rerank_failed=rerank_failed,
+            rerank_degraded=rerank_degraded,
         )
 
     async def _apply_rerank(
@@ -1419,17 +1761,22 @@ class MatchRunner:
             build_rerank_document(candidates[name][0], candidates[name][2], mode)
             for name in names
         ]
+        reranker = self._reranker
+        # 多 query 并发打分（信号量限流）；结果按 query_weights 顺序消费，加权求和顺序稳定
+        results = await gather_bounded(
+            [reranker.score(query, documents) for query, _ in query_weights],
+            limit=RERANK_QUERY_CONCURRENCY,
+        )
         rows: list[tuple[list[float], float]] = []
         failed = False
-        for query, weight in query_weights:
-            try:
-                rows.append((await self._reranker.score(query, documents), weight))
-            except RerankError as exc:
+        for (_query, weight), result in zip(query_weights, results, strict=True):
+            _raise_if_cancelled(result)
+            # RerankError 与供应商响应异常（其他 Exception）同样计为单路失败并降级
+            if isinstance(result, BaseException):
                 failed = True
-                logger.warning("rerank_failed", error=type(exc).__name__)
-            except Exception as exc:  # 供应商响应异常时同样降级
-                failed = True
-                logger.warning("rerank_failed", error=type(exc).__name__)
+                logger.warning("rerank_failed", error=type(result).__name__)
+            else:
+                rows.append((result, weight))
 
         if not rows:
             return 0, True
@@ -1452,54 +1799,145 @@ class MatchRunner:
         )
         return len(names), failed
 
+    async def _semantic_channels(
+        self, queries: list[str], query_filter: Any
+    ) -> tuple[
+        list[tuple[str, list[float]]],
+        list[list[str]],
+        dict[str, list[VectorHit]],
+        int,
+        bool,
+    ]:
+        """embedding → 向量检索；返回 (query_vectors, channels, hits_by_name, groups, failed)。
+
+        容错语义与串行实现一致：单条 query 向量化失败只跳过该路；向量检索任一路抛错
+        则整个向量通道降级（vector_failed=True），MatchError 继续上抛。
+        """
+        query_vectors = await self._embed_queries(queries)
+        vector_failed = not query_vectors
+        hits_by_name: dict[str, list[VectorHit]] = defaultdict(list)
+        channels: list[list[str]] = []
+        group_count = 0
+        if query_vectors:
+            try:
+                channels, hits_by_name, group_count = await self._vector_channels(
+                    [vector for _, vector in query_vectors], query_filter
+                )
+            except MatchError:
+                raise
+            except Exception as exc:
+                logger.warning("vector_recall_failed", error=type(exc).__name__)
+                vector_failed = True
+                hits_by_name = defaultdict(list)
+        return query_vectors, channels, hits_by_name, group_count, vector_failed
+
+    async def _embed_queries(self, queries: list[str]) -> list[tuple[str, list[float]]]:
+        """子问题批量向量化：优先一次 embed_queries，必要时回退逐条（并发）以隔离坏输入。
+
+        - 批量成功：一次请求拿到全部向量；
+        - 批量因单条输入被拒（EmbeddingInputError）或返回形态异常：逐条并发重试，
+          只跳过失败的 query，与串行逐条调用的容错语义一致；
+        - 其他异常（供应商整体不可用）：不再逐条重试放大故障，整路视为失败。
+        """
+        if not queries:
+            return []
+        batch = getattr(self._embedding, "embed_queries", None)
+        if callable(batch):
+            try:
+                vectors = await batch(list(queries))
+            except EmbeddingInputError as exc:
+                if len(queries) == 1:
+                    logger.warning("embed_query_failed", error=type(exc).__name__)
+                    return []
+                logger.warning(
+                    "embed_queries_batch_fallback",
+                    error=type(exc).__name__,
+                    query_count=len(queries),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "embed_query_failed",
+                    error=type(exc).__name__,
+                    query_count=len(queries),
+                )
+                return []
+            else:
+                if _valid_vectors(vectors, len(queries)):
+                    return list(zip(queries, vectors, strict=True))
+                logger.warning("embed_queries_batch_fallback", error="malformed_result")
+        results = await gather_bounded(
+            [self._embedding.embed_query(query) for query in queries],
+            limit=EMBED_FALLBACK_CONCURRENCY,
+        )
+        query_vectors: list[tuple[str, list[float]]] = []
+        for query, result in zip(queries, results, strict=True):
+            _raise_if_cancelled(result)
+            if isinstance(result, BaseException):
+                logger.warning("embed_query_failed", error=type(result).__name__)
+                continue
+            query_vectors.append((query, result))
+        return query_vectors
+
     async def _vector_channels(
         self, vectors: list[list[float]], query_filter: Any
     ) -> tuple[list[list[str]], dict[str, list[VectorHit]], int]:
-        """每条 query 一路通道；分组失败时降级为 chunk 召回 + 应用层聚合。"""
+        """每条 query 一路通道（并发）；分组失败时降级为 chunk 召回 + 应用层聚合。
+
+        结果按 vectors 顺序合并：channels 次序、hits 追加次序与串行实现完全一致；
+        任一路 chunk 检索抛错时按输入顺序抛出第一个异常（与串行首个失败一致）。
+        """
+        results = await gather_bounded(
+            [self._vector_channel(vector, query_filter) for vector in vectors],
+            limit=VECTOR_SEARCH_CONCURRENCY,
+        )
         channels: list[list[str]] = []
         hits_by_name: dict[str, list[VectorHit]] = defaultdict(list)
         group_count = 0
-
-        for vector in vectors:
-            groups: list[Any] | None = None
-            if self._settings.match_group_recall_enabled:
-                try:
-                    groups = await self._vector.search_groups(
-                        vector,
-                        limit=self._settings.match_recall_limit,
-                        group_size=self._settings.match_group_size,
-                        query_filter=query_filter,
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "vector_group_recall_failed", error=type(exc).__name__
-                    )
-
-            if groups is not None:
-                group_count += len(groups)
-                channel: list[str] = []
-                for group in groups:
-                    channel.append(group.full_name)
-                    hits_by_name[group.full_name].extend(group.hits)
-                channels.append(channel)
-                continue
-
-            hits = await self._vector.search(
-                vector,
-                limit=self._settings.match_recall_limit,
-                query_filter=query_filter,
-            )
-            best: dict[str, float] = {}
-            for hit in hits:
-                if not hit.full_name or not hit.repo_id:
-                    continue
-                hits_by_name[hit.full_name].append(hit)
-                best[hit.full_name] = max(best.get(hit.full_name, 0.0), hit.score)
-            channels.append(
-                [name for name, _ in sorted(best.items(), key=lambda kv: kv[1], reverse=True)]
-            )
-
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+            channel, channel_hits, groups = result
+            channels.append(channel)
+            for name, hits in channel_hits:
+                hits_by_name[name].extend(hits)
+            group_count += groups
         return channels, hits_by_name, group_count
+
+    async def _vector_channel(
+        self, vector: list[float], query_filter: Any
+    ) -> tuple[list[str], list[tuple[str, list[VectorHit]]], int]:
+        """单路向量召回：返回 (仓库排名, 有序 (仓库, hits) 片段, 分组数)。"""
+        groups: list[Any] | None = None
+        if self._settings.match_group_recall_enabled:
+            try:
+                groups = await self._vector.search_groups(
+                    vector,
+                    limit=self._settings.match_recall_limit,
+                    group_size=self._settings.match_group_size,
+                    query_filter=query_filter,
+                )
+            except Exception as exc:
+                logger.warning("vector_group_recall_failed", error=type(exc).__name__)
+
+        if groups is not None:
+            channel = [group.full_name for group in groups]
+            fragments = [(group.full_name, list(group.hits)) for group in groups]
+            return channel, fragments, len(groups)
+
+        hits = await self._vector.search(
+            vector,
+            limit=self._settings.match_recall_limit,
+            query_filter=query_filter,
+        )
+        best: dict[str, float] = {}
+        chunk_fragments: list[tuple[str, list[VectorHit]]] = []
+        for hit in hits:
+            if not hit.full_name or not hit.repo_id:
+                continue
+            chunk_fragments.append((hit.full_name, [hit]))
+            best[hit.full_name] = max(best.get(hit.full_name, 0.0), hit.score)
+        channel = [name for name, _ in sorted(best.items(), key=lambda kv: kv[1], reverse=True)]
+        return channel, chunk_fragments, 0
 
     async def _keyword_channel(
         self,
@@ -1508,21 +1946,40 @@ class MatchRunner:
         filters: HardFilters,
         intent: CatalogIntent,
     ) -> tuple[list[str], list[dict[str, Any]]]:
-        """BM25 关键词通道：规范词逐条检索，按最佳名次合并成一路。"""
+        """BM25 关键词通道：规范词并发检索，按词序合并、取最佳名次成一路。"""
         best_rank: dict[str, int] = {}
         repos_by_name: dict[str, dict[str, Any]] = {}
-        for term in self._keyword_terms(requirement, raw_text):
-            try:
-                found = await self._backend.search_repos(
+        terms = self._keyword_terms(requirement, raw_text)
+        language = filters.languages[0] if len(filters.languages) == 1 else None
+        platform = filters.platforms[0] if len(filters.platforms) == 1 else None
+        backend_params = intent.backend_params(self._settings.catalog_filter_in_catalog)
+        results = await gather_bounded(
+            [
+                self._backend.search_repos(
                     q=term,
-                    **intent.backend_params(self._settings.catalog_filter_in_catalog),
+                    **backend_params,
                     limit=self._settings.match_keyword_limit,
-                    language=filters.languages[0] if len(filters.languages) == 1 else None,
-                    platform=filters.platforms[0] if len(filters.platforms) == 1 else None,
+                    language=language,
+                    platform=platform,
                 )
-            except BackendError as exc:
-                logger.warning("keyword_search_failed", error=str(exc))
+                for term in terms
+            ],
+            limit=KEYWORD_SEARCH_CONCURRENCY,
+        )
+        # 按词序消费：setdefault / 最佳名次合并与串行实现一致，不受完成顺序影响
+        for result in results:
+            _raise_if_cancelled(result)
+            if isinstance(result, BackendError):
+                # 脱敏：只记录异常类型与状态码，不记录检索词或上游响应原文
+                logger.warning(
+                    "keyword_search_failed",
+                    error=type(result).__name__,
+                    status=result.status,
+                )
                 continue
+            if isinstance(result, BaseException):
+                raise result
+            found = result
             for index, repo in enumerate(found, start=1):
                 if not intent.accepts(repo):
                     continue
@@ -1550,6 +2007,10 @@ class MatchRunner:
     def _cache_key(self, request: MatchRequest, user_id: int, limit: int) -> str:
         # 版本号进 key：召回策略变更后旧缓存不再命中
         version = self._settings.match_cache_version
+        if getattr(self._settings, "rag_pipeline_version", "v3") == "v4":
+            version = f"v4:{version}"
+            if self.enable_anti_domain_penalty:
+                version += ":anti"
         return f"match:{version}:{user_id}:{self._digest(request, user_id, limit)}"
 
     @staticmethod

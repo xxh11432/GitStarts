@@ -281,6 +281,9 @@ uv run python -m worker
 | `LLM_BASE_URL` / `LLM_API_KEY` | 模型网关地址与密钥（仅 llm-service 可见） |
 | `LLM_CHAT_MODEL` / `LLM_EMBEDDING_MODEL` | 对话与向量模型（默认 DeepSeek V4 Flash 对话 + 硅基流动 `BAAI/bge-m3`） |
 | `LLM_THINKING_MODE` | 思考模式：`auto`（不传参数）/ `enabled` / `disabled`（默认，避免 reasoning 挤占正文） |
+| `LLM_MAX_CONCURRENCY` | `LlmGateway` 进程内全局模型并发上限（默认 `2`，chat 与 fast 角色共用；429 时有界指数退避重试，耗尽显式标记 `degraded`） |
+| `LLM_FAST_MODEL` | 快模型（规划 / 路由 / 查询分析 / 改写专用）；默认留空，回落 `LLM_CHAT_MODEL` |
+| `LLM_FAST_BASE_URL` / `LLM_FAST_API_KEY` | 快模型独立地址与密钥（物理隔离 RPM，仅 llm-service / ingest-worker 可见）；默认留空，逐项回落 `LLM_BASE_URL` / `LLM_API_KEY` |
 | `EMBEDDING_PROVIDER` | `api`（默认，硅基流动）或 `fastembed`（本地离线备用） |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_API_KEY` | embedding 供应商地址与密钥，独立于对话供应商；留空时回落到 `LLM_BASE_URL` / `LLM_API_KEY` |
 | `EMBEDDING_BATCH_SIZE` | 单次 embedding 请求文本数（默认 16，受供应商批量上限与限流约束） |
@@ -305,12 +308,17 @@ uv run python -m worker
 | `MATCH_KEYWORD_LIMIT` | 每个关键词 BM25 召回的候选数（默认 60） |
 | `MATCH_GROUP_RECALL_ENABLED` / `MATCH_GROUP_SIZE` | 是否用 Qdrant `group_by=repo_id` 做仓库级召回 / 每仓库保留证据条数（默认 true / 2） |
 | `MATCH_CACHE_VERSION` | 匹配缓存 key 版本，改召回策略后递增以失效旧缓存（默认 v7） |
+| `RAG_PIPELINE_VERSION` | 检索管线版本（默认 `v3`，`v4` 为 Wave 4 预留） |
+| `RERANK_DOC_MAX_CHARS` | Wave 4 重排文档字符上限（默认 1000，范围 200–4000） |
 | `MATCH_CACHE_TTL_SECONDS` | 匹配结果缓存秒数（默认 600） |
 | `COMPARE_EVIDENCE_TOPK` | 对比每个维度召回的 README / manifest 证据条数（默认 6） |
 | `COMPARE_CACHE_TTL_SECONDS` | 对比结果缓存秒数（默认 7 天，命中不计费） |
 | `COMPARE_CHECKPOINT_TTL_SECONDS` | 断流续跑 checkpoint 秒数（默认 3600） |
 | `COMPARE_TIMEOUT_SECONDS` | 单次对比总超时（默认 240 秒） |
-| `CHAT_GRAPH_ENGINE` / `CHAT_RECURSION_LIMIT` | 对话编排引擎（`react` / `legacy`，默认 `react`）/ ReAct 步数上限（默认 18） |
+| `CHAT_GRAPH_ENGINE` / `CHAT_RECURSION_LIMIT` | 对话编排引擎（`react` / `v2` / `legacy`，默认 `react`）/ ReAct 步数上限（默认 18） |
+| `CHAT_MEMORY_TTL_SECONDS` | v2 对话工作记忆在 Redis 中的有效期（默认 86400 秒，最短 60 秒） |
+| `CHAT_STRICT_VERIFY_MODE` | v2 核验违规时追加流尾注记（默认 `append`）或尝试修正一次（`retry`） |
+| `CHAT_RECOVERY_MAX_ROUNDS` | v2 单轮证据恢复次数上限（默认 1，范围 0–3，0 关闭） |
 | `CHAT_HISTORY_CHAR_BUDGET` / `CHAT_QUERY_REWRITE_ENABLED` | 对话历史字符预算（默认 12000）/ 条件指代改写开关（默认 true） |
 | `CHAT_TOOL_TIMEOUT_SECONDS` / `CHAT_RETRIEVE_TIMEOUT_SECONDS` | 元数据与文档工具超时（默认 5 秒）/ 语义召回工具超时（默认 12 秒） |
 | `CHAT_RETRIEVE_ENABLED` / `CHAT_RETRIEVE_LIMIT` / `CHAT_DOC_TOOL_ENABLED` | 语义召回工具开关与默认条数（默认 true / 6）/ README 文档证据工具开关（默认 true） |
