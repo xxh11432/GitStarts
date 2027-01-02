@@ -16,7 +16,7 @@ function ratio(view: QuotaView): number {
 let inFlightQuota: Promise<Quota> | null = null;
 let lastFetchedAt = 0;
 
-function loadQuota(): Promise<Quota> {
+export function loadQuota(): Promise<Quota> {
   if (inFlightQuota) {
     return inFlightQuota;
   }

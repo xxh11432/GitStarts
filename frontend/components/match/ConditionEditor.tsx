@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -13,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type { MatchCondition, Requirement } from '@/lib/match';
+import type { MatchCondition, Requirement } from '@match';
 
 const KEY_OPTIONS: { value: string; label: string; hint: string }[] = [
   { value: 'platform', label: '平台', hint: 'windows / macos / linux / android / ios / harmony' },
@@ -26,6 +27,14 @@ const KEY_OPTIONS: { value: string; label: string; hint: string }[] = [
   { value: 'chinese_fulltext', label: '中文全文检索', hint: 'true' },
   { value: 'open_source', label: '开源', hint: 'true' },
 ];
+
+export function conditionLabel({ key, value }: MatchCondition) {
+  const title = KEY_OPTIONS.find((option) => option.value === key)?.label ?? key;
+  if (String(value) === 'true') return title;
+  if (String(value) === 'false') return `${title} · 否`;
+  const text = Array.isArray(value) ? value.join(' / ') : String(value);
+  return `${title} · ${text === 'docker' ? 'Docker' : text}`;
+}
 
 function asInputValue(value: MatchCondition['value']): string {
   return Array.isArray(value) ? value.join(', ') : String(value);
@@ -46,9 +55,11 @@ interface Props {
   onChange: (requirement: Requirement) => void;
   onApply: () => void;
   disabled?: boolean;
+  example?: boolean;
 }
 
-export default function ConditionEditor({ requirement, onChange, onApply, disabled }: Props) {
+export default function ConditionEditor({ requirement, onChange, onApply, disabled, example = false }: Props) {
+  const id = useId();
   const setConditions = (field: 'must' | 'should', conditions: MatchCondition[]) => {
     onChange({ ...requirement, [field]: conditions });
   };
@@ -64,7 +75,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
           type="button"
           variant="outline"
           size="sm"
-          disabled={disabled}
+          disabled={disabled || requirement[field].length >= 10}
           onClick={() => setConditions(field, [...requirement[field], { key: 'platform', value: '' }])}
           className="h-8 rounded-lg border-hairline bg-card text-[12.5px]"
         >
@@ -84,7 +95,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
             return (
               <li
                 key={`${field}-${index}`}
-                className="grid grid-cols-1 gap-2 sm:grid-cols-[128px_minmax(0,1fr)_auto] sm:items-center"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[124px_minmax(0,1fr)_auto]"
               >
                 <Select
                   value={condition.key}
@@ -97,8 +108,8 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                   }
                 >
                   <SelectTrigger
-                    aria-label={`${title}条件 ${index + 1}`}
-                    className="h-9 rounded-lg border-hairline bg-card text-[12.5px]"
+                    aria-label={`${title} ${index + 1}`}
+                    className="col-span-full h-9 rounded-lg border-hairline bg-card text-[12.5px] sm:col-auto"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -112,7 +123,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                   </SelectContent>
                 </Select>
                 <Input
-                  aria-label={`${title}条件 ${index + 1} 的值`}
+                  aria-label={`${title} ${index + 1} 的值`}
                   value={asInputValue(condition.value)}
                   disabled={disabled}
                   onChange={(event) =>
@@ -126,7 +137,7 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                 />
                 <button
                   type="button"
-                  aria-label={`删除${title}条件 ${index + 1}`}
+                  aria-label={`删除${title} ${index + 1}`}
                   disabled={disabled}
                   onClick={() =>
                     setConditions(
@@ -138,6 +149,49 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                 >
                   <Trash2 className="size-3.5" aria-hidden />
                 </button>
+                {example && (
+                  <div className="col-span-full flex flex-wrap items-center gap-3 pb-1 text-[12px] text-muted-foreground">
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={condition.enabled !== false}
+                        disabled={disabled}
+                        onChange={(event) => setConditions(field, updateCondition(requirement[field], index, {
+                          enabled: event.target.checked,
+                        }))}
+                      />
+                      启用
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={field === 'must'}
+                        disabled={disabled || requirement[field === 'must' ? 'should' : 'must'].length >= 10}
+                        onChange={() => {
+                          const other = field === 'must' ? 'should' : 'must';
+                          onChange({
+                            ...requirement,
+                            [field]: requirement[field].filter((_, i) => i !== index),
+                            [other]: [...requirement[other], condition],
+                          });
+                        }}
+                      />
+                      必需
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      权重 {condition.weight ?? 1}
+                      <input
+                        type="range" min={1} max={5} step={1}
+                        className="w-20 accent-foreground"
+                        value={condition.weight ?? 1}
+                        disabled={disabled || condition.enabled === false}
+                        onChange={(event) => setConditions(field, updateCondition(requirement[field], index, {
+                          weight: Number(event.target.value),
+                        }))}
+                      />
+                    </label>
+                  </div>
+                )}
               </li>
             );
           })}
@@ -152,7 +206,9 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
         <div>
           <h2 className="text-[14px] font-semibold text-foreground">编辑结构化条件</h2>
           <p className="mt-0.5 text-[12px] text-ink-3">
-            AI 只抽取你明确说过的条件；修正或补充后点击右侧按钮重新排序。
+            {example
+              ? '本地示例仅演示条件重排。必需项权重加倍，未满足会扣分，无法确认不计分。'
+              : '修正或补充条件后，点击「应用条件重排」重新检索。'}
           </p>
         </div>
         <button
@@ -175,30 +231,32 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
         ) : null}
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="requirement-goal" className="text-[13px] font-medium text-foreground">
+          <Label htmlFor={`${id}-goal`} className="text-[13px] font-medium text-foreground">
             目标摘要
           </Label>
           <Input
-            id="requirement-goal"
+            id={`${id}-goal`}
             value={requirement.goal}
+            maxLength={500}
+            readOnly={example}
             disabled={disabled}
             onChange={(event) => onChange({ ...requirement, goal: event.target.value })}
             className="h-9 rounded-lg border-hairline bg-card text-[13px]"
           />
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid gap-6 xl:grid-cols-2">
           {renderConditions('must', '硬条件', '不满足会被扣掉条件覆盖分')}
           {renderConditions('should', '软偏好', '用于重排加分，不作硬性过滤')}
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="requirement-exclude" className="text-[13px] font-medium text-foreground">
+          <Label htmlFor={`${id}-exclude`} className="text-[13px] font-medium text-foreground">
             排除关键词
           </Label>
           <Input
-            id="requirement-exclude"
-            value={requirement.exclude.join(', ')}
+            id={`${id}-exclude`}
+            defaultValue={requirement.exclude.join(', ')}
             disabled={disabled}
             onChange={(event) =>
               onChange({
@@ -206,7 +264,8 @@ export default function ConditionEditor({ requirement, onChange, onApply, disabl
                 exclude: event.target.value
                   .split(/[,，]/)
                   .map((item) => item.trim())
-                  .filter(Boolean),
+                  .filter(Boolean)
+                  .slice(0, 10),
               })
             }
             placeholder="多个关键词用逗号分隔"

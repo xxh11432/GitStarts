@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Check, HelpCircle, X } from 'lucide-react';
 
+import { conditionLabel } from './ConditionEditor';
 import CompareAddButton from '@/components/compare/CompareAddButton';
 import FitMeter from '@/components/fit-meter';
 import RepoIdent from '@/components/repo-ident';
@@ -15,14 +16,14 @@ import {
 } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
 import { repoDescription } from '@/lib/labels';
-import type { ConditionStatus, MatchCandidate } from '@/lib/match';
+import type { ConditionStatus, MatchCandidate } from '@match';
 
 const STATUS_META: Record<
   ConditionStatus,
   { label: string; icon: typeof Check; chipClass: string }
 > = {
   hit: { label: '满足', icon: Check, chipClass: 'chip-green' },
-  miss: { label: '未满足', icon: X, chipClass: 'chip-red' },
+  miss: { label: '不满足', icon: X, chipClass: 'chip-red' },
   unknown: { label: '无法确认', icon: HelpCircle, chipClass: '' },
 };
 
@@ -33,14 +34,11 @@ function formatCount(value?: number): string {
   return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }
 
-function formatValue(value: string | number | boolean | string[]): string {
-  return Array.isArray(value) ? value.join(' / ') : String(value);
-}
-
 export default function CandidateCard({
   candidate,
   ideaId,
   index,
+  example = false,
   selectable = false,
   selected = false,
   onToggleSelect,
@@ -48,6 +46,7 @@ export default function CandidateCard({
   candidate: MatchCandidate;
   ideaId?: number | null;
   index?: number;
+  example?: boolean;
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
@@ -61,12 +60,12 @@ export default function CandidateCard({
   return (
     <article
       className={cn(
-        'surface-card content-auto-card overflow-hidden',
+        'surface-card flex min-w-0 flex-col overflow-hidden [overflow-wrap:anywhere]',
         selected && 'border-[color:var(--gold-ring)] shadow-[0_0_0_1px_var(--gold-ring),var(--shadow-card)]',
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4 px-5 pb-[18px] pt-5 sm:px-[22px]">
-        <div className="flex min-w-0 flex-1 items-start gap-3.5">
+      <div className="flex flex-1 flex-col gap-4 p-4">
+        <div className="flex min-w-0 items-start gap-2.5">
           {selectable ? (
             <input
               type="checkbox"
@@ -76,7 +75,7 @@ export default function CandidateCard({
               className="mt-2.5 size-[15px] shrink-0 rounded accent-foreground"
             />
           ) : null}
-          <RepoLogo owner={repo.owner} size="lg" />
+          <RepoLogo owner={repo.owner} size="sm" offline={example} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <span
@@ -88,9 +87,9 @@ export default function CandidateCard({
               >
                 {rank < 10 ? `0${rank}` : rank}
               </span>
-              <RepoIdent fullName={repo.fullName} size="lg" />
+              <RepoIdent fullName={repo.fullName} size="lg" external={example} />
               <span className="font-mono text-[12px] tabular-nums text-muted-foreground">
-                {formatCount(repo.stars)} ★
+                {example && '示例 · '}{formatCount(repo.stars)} ★
               </span>
               {repo.language || repo.license ? (
                 <span className="font-mono text-[12px] text-ink-3">
@@ -111,10 +110,10 @@ export default function CandidateCard({
                   return (
                     <li
                       key={`${condition.key}-${conditionIndex}`}
-                      className={cn('chip-matte', meta.chipClass)}
+                      className={cn('chip-matte max-w-full whitespace-normal', meta.chipClass)}
                     >
-                      <Icon className="size-3" aria-hidden />
-                      {condition.key}：{formatValue(condition.value)} · {meta.label}
+                      <Icon className="size-3 shrink-0" aria-hidden />
+                      {conditionLabel(condition)} · {meta.label}
                     </li>
                   );
                 })}
@@ -123,10 +122,10 @@ export default function CandidateCard({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-2.5">
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-baseline gap-1.5">
             <span className="text-[12px] text-ink-3">契合度</span>
-            <strong className="font-serif text-[32px] font-semibold leading-none tabular-nums text-foreground">
+            <strong className="font-serif text-[24px] font-semibold leading-none tabular-nums text-foreground">
               {fitPercent}
             </strong>
           </div>
@@ -135,7 +134,7 @@ export default function CandidateCard({
       </div>
 
       {candidate.reasons.length > 0 || candidate.risks.length > 0 ? (
-        <div className="grid gap-5 border-t border-hairline bg-secondary/35 px-5 py-4 sm:grid-cols-2 sm:px-[22px]">
+        <div className="grid grid-cols-2 gap-3 border-t border-hairline bg-secondary/35 p-4">
           <div>
             <h3 className="mb-1.5 text-[12px] font-semibold text-foreground">推荐理由</h3>
             {candidate.reasons.length > 0 ? (
@@ -176,7 +175,7 @@ export default function CandidateCard({
                 >
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <span className="font-mono text-[11.5px] text-ink-3">
-                      § {item.section} · README
+                      § {item.section} · {example ? '离线演示' : 'README'}
                     </span>
                     {item.sourceUrl ? (
                       <a
@@ -206,8 +205,8 @@ export default function CandidateCard({
                 className="text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-gold"
               >
                 {evidenceOpen
-                  ? '收起 README 证据 ▲'
-                  : `展开 README 证据（${candidate.evidence.length} 条）▼`}
+                  ? '收起摘要 ▲'
+                  : example ? '展开示例 README 摘要 ▼' : `展开 README 证据（${candidate.evidence.length} 条）▼`}
               </button>
             </CollapsibleTrigger>
           ) : (
@@ -215,12 +214,12 @@ export default function CandidateCard({
           )}
           <div className="flex items-center gap-2">
             <CompareAddButton fullName={repo.fullName} ideaId={ideaId} />
-            <Link
+            {!example && <Link
               href={`/repos/${repo.fullName}`}
               className="inline-flex h-[30px] items-center rounded-lg border border-hairline bg-card px-3 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary"
             >
               查看详情
-            </Link>
+            </Link>}
           </div>
         </div>
       </Collapsible>

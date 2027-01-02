@@ -9,9 +9,8 @@ const ITEMS = [
   { href: '/', label: '首页' },
   { href: '/repos', label: '仓库' },
   { href: '/rank', label: '榜单' },
-  { href: '/match', label: '语义匹配' },
-  { href: '/compare', label: '深度对比' },
   { href: '/chat', label: 'AI 对话' },
+  { href: '/compare', label: '深度对比' },
 ];
 
 export default function NavLinks() {

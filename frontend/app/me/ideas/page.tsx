@@ -64,13 +64,13 @@ export default async function IdeasPage() {
       ) : (
         <EmptyState
           title="还没有保存的想法"
-          description="去「语义匹配」描述你的需求，结构化结果会自动沉淀到这里。"
+          description="在 AI 对话中用精准匹配描述需求，提取的条件会自动保存在这里。"
           action={
             <Link
-              href="/match"
+              href="/chat?mode=match"
               className="btn-obsidian inline-flex h-8 items-center rounded-full px-4 text-[12.5px] font-medium"
             >
-              开始语义匹配
+              去 AI 对话匹配
             </Link>
           }
         />

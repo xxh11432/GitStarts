@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Bookmark, History, Home, Menu, MessageSquare, Scale, Sparkles, Trophy, User } from 'lucide-react';
+import { Bookmark, History, Home, Menu, MessageSquare, Scale, Trophy, User } from 'lucide-react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
@@ -21,9 +21,8 @@ const LINKS = [
   { href: '/', label: '首页', icon: Home },
   { href: '/repos', label: '仓库', icon: Bookmark },
   { href: '/rank', label: '榜单', icon: Trophy },
-  { href: '/match', label: '语义匹配', icon: Sparkles },
-  { href: '/compare', label: '深度对比', icon: Scale },
   { href: '/chat', label: 'AI 对话', icon: MessageSquare },
+  { href: '/compare', label: '深度对比', icon: Scale },
 ];
 
 const ACCOUNT_LINKS = [

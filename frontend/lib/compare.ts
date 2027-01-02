@@ -112,6 +112,7 @@ export async function streamCompare(
   body: ComparePayload,
   handlers: CompareHandlers,
   signal?: AbortSignal,
+  { redirectOnUnauthorized = true }: { redirectOnUnauthorized?: boolean } = {},
 ): Promise<void> {
   const response = await fetch(COMPARE_STREAM_PATH, {
     method: 'POST',
@@ -125,7 +126,7 @@ export async function streamCompare(
   if (!response.ok) {
     const payload = await readJson(response);
     if (response.status === 401) {
-      redirectToLogin('/compare');
+      if (redirectOnUnauthorized) redirectToLogin('/compare');
       throw new CompareRequestError('请先登录后再对比', 'unauthorized', 401);
     }
     throw new CompareRequestError(
@@ -217,7 +218,10 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 }
 
 /** 生成只读分享 token（POST /api/comparisons/{id}/share，需要 CSRF）。 */
-export async function shareComparison(comparisonId: number): Promise<string> {
+export async function shareComparison(
+  comparisonId: number,
+  { redirectOnUnauthorized = true }: { redirectOnUnauthorized?: boolean } = {},
+): Promise<string> {
   const token = await ensureCsrfToken();
   const response = await fetch(`${PUBLIC_API_BASE}/comparisons/${comparisonId}/share`, {
     method: 'POST',
@@ -228,7 +232,7 @@ export async function shareComparison(comparisonId: number): Promise<string> {
   const payload = await readJson(response);
   if (!response.ok) {
     if (response.status === 401) {
-      redirectToLogin('/compare');
+      if (redirectOnUnauthorized) redirectToLogin('/compare');
     }
     throw new CompareRequestError(
       typeof payload.message === 'string' ? payload.message : `分享失败（${response.status}）`,
@@ -245,7 +249,8 @@ export async function shareComparison(comparisonId: number): Promise<string> {
 export function comparisonMarkdown(result: CompareResultView): string {
   const repoKeys = result.repos.map((repo) => repo.fullName);
   const lines: string[] = [];
-  lines.push(`# 仓库对比：${repoKeys.join(' vs ')}`);
+  const example = result.schemaVersion === 'example';
+  lines.push(`# ${example ? '离线示例 · ' : ''}仓库对比：${repoKeys.join(' vs ')}`);
   lines.push('');
   if (result.generatedAt) {
     lines.push(`生成时间：${result.generatedAt}`);
@@ -287,7 +292,9 @@ export function comparisonMarkdown(result: CompareResultView): string {
     result.verdict.caveats.forEach((caveat) => lines.push(`- ${caveat}`));
   }
   lines.push('');
-  lines.push('> 结果由 AI 基于仓库 README / manifest 生成，许可证与部署细节请以原文为准。');
+  lines.push(example
+    ? '> 示例对比数据，仅演示交互，未调用 AI 或核验仓库原文。'
+    : '> 结果由 AI 基于仓库 README / manifest 生成，许可证与部署细节请以原文为准。');
   return lines.join('\n');
 }
 

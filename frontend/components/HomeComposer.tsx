@@ -7,9 +7,9 @@ type Mode = 'match' | 'chat' | 'repos';
 
 const MODE_META: Record<Mode, { label: string; placeholder: string; cta: string }> = {
   match: {
-    label: '语义匹配',
+    label: '精准匹配',
     placeholder: '例如：需要可 Docker Compose 自托管的中文知识库，优先 MIT 或 Apache-2.0，近期持续维护…',
-    cta: '开始语义匹配 →',
+    cta: '开始精准匹配 →',
   },
   chat: {
     label: 'AI 对话',
@@ -61,7 +61,7 @@ export default function HomeComposer() {
       router.push(text ? `/chat?q=${encodeURIComponent(text)}` : '/chat');
       return;
     }
-    router.push(text ? `/match?q=${encodeURIComponent(text)}` : '/match');
+    router.push(text ? `/chat?mode=match&q=${encodeURIComponent(text)}` : '/chat?mode=match');
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {

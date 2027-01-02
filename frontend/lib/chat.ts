@@ -94,6 +94,7 @@ export async function streamChat(
   },
   handlers: ChatHandlers,
   signal?: AbortSignal,
+  { redirectOnUnauthorized = true }: { redirectOnUnauthorized?: boolean } = {},
 ): Promise<void> {
   const response = await fetch(CHAT_STREAM_PATH, {
     method: 'POST',
@@ -107,7 +108,7 @@ export async function streamChat(
   if (!response.ok) {
     const payload = await readJson(response);
     if (response.status === 401) {
-      redirectToLogin('/');
+      if (redirectOnUnauthorized) redirectToLogin('/chat');
       throw new ChatError('请先登录后再对话', 'unauthorized', 401);
     }
     throw new ChatError(

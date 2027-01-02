@@ -62,10 +62,10 @@ export default async function ReposPage({ searchParams }: PageProps) {
         }
         actions={
           <Link
-            href="/match"
+            href="/chat?mode=match"
             className="inline-flex h-[34px] items-center rounded-full border border-hairline bg-card px-4 text-[13px] font-medium text-foreground shadow-sm transition-colors hover:border-hairline-strong hover:bg-secondary"
           >
-            用自然语言匹配 →
+            AI 对话选型 →
           </Link>
         }
       />

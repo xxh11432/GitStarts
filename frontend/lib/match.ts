@@ -9,6 +9,9 @@ export interface MatchCondition {
   key: string;
   value: ConditionValue;
   note?: string;
+  /** 仅供离线示例编辑器使用，不发送到匹配接口。 */
+  enabled?: boolean;
+  weight?: number;
 }
 
 export interface Requirement {
@@ -100,12 +103,13 @@ export class MatchError extends Error {
 }
 
 /**
- * 消费 /ai/match 的 SSE：parsed / status / candidate / done / error。
+ * 消费匹配 SSE：parsed / status / candidate / done / error。
  */
 export async function streamMatch(
   body: MatchPayload,
   handlers: MatchHandlers,
   signal?: AbortSignal,
+  { redirectOnUnauthorized = true }: { redirectOnUnauthorized?: boolean } = {},
 ): Promise<void> {
   const response = await fetch(MATCH_STREAM_PATH, {
     method: 'POST',
@@ -119,7 +123,7 @@ export async function streamMatch(
   if (!response.ok) {
     const payload = await readJson(response);
     if (response.status === 401) {
-      redirectToLogin('/match');
+      if (redirectOnUnauthorized) redirectToLogin('/chat?mode=match');
       throw new MatchError('请先登录后再匹配', 'unauthorized', 401);
     }
     throw new MatchError(
@@ -220,10 +224,12 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 export async function saveIdeaConditions(
   ideaId: number,
   structured: Requirement,
+  { redirectOnUnauthorized = true, signal }: { redirectOnUnauthorized?: boolean; signal?: AbortSignal } = {},
 ): Promise<void> {
   const token = await ensureCsrfToken();
   const response = await fetch(`${PUBLIC_API_BASE}/ideas/${ideaId}`, {
     method: 'PATCH',
+    signal,
     credentials: 'include',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', [CSRF_HEADER]: token },
@@ -232,7 +238,7 @@ export async function saveIdeaConditions(
   if (!response.ok) {
     const payload = await readJson(response);
     if (response.status === 401) {
-      redirectToLogin('/match');
+      if (redirectOnUnauthorized) redirectToLogin('/chat?mode=match');
     }
     throw new MatchError(
       typeof payload.message === 'string' ? payload.message : `保存条件失败（${response.status}）`,

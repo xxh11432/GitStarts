@@ -1,5 +1,3 @@
-import { redirect } from 'next/navigation';
-
 import ChatWorkspace, { type ChatSeedMessage } from '@/components/chat/ChatWorkspace';
 import { fetchConversation, fetchMe, fetchMyConversations } from '@/lib/api';
 import type { ChatRepo } from '@/lib/chat';
@@ -8,24 +6,20 @@ import type { ConversationSummary } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 interface PageProps {
-  searchParams: Promise<{ q?: string | string[]; c?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; c?: string | string[]; mode?: string }>;
 }
 
 export default async function ChatPage({ searchParams }: PageProps) {
   const [sp, me] = await Promise.all([searchParams, fetchMe()]);
-  const initialQuery = typeof sp.q === 'string' ? sp.q.slice(0, 4000) : '';
-
-  if (!me) {
-    const next = initialQuery ? `/chat?q=${encodeURIComponent(initialQuery)}` : '/chat';
-    redirect(`/login?next=${encodeURIComponent(next)}`);
-  }
+  const initialQuery = typeof sp.q === 'string' ? Array.from(sp.q.trim()).slice(0, 4000).join('') : '';
+  const mode = sp.mode === 'match' || sp.mode === 'chat' ? sp.mode : 'auto';
 
   const rawConversationId = typeof sp.c === 'string' ? sp.c : '';
   const conversationId = /^\d+$/.test(rawConversationId) ? Number(rawConversationId) : null;
 
   const [conversations, detail] = await Promise.all([
-    fetchMyConversations(1, 40),
-    conversationId ? fetchConversation(conversationId) : Promise.resolve(null),
+    me ? fetchMyConversations(1, 40) : null,
+    me && conversationId ? fetchConversation(conversationId) : Promise.resolve(null),
   ]);
 
   // 仅投影客户端侧栏所需的字段，减少 RSC 序列化体积
@@ -48,18 +42,20 @@ export default async function ChatPage({ searchParams }: PageProps) {
 
   return (
     <ChatWorkspace
-      key={`${detail?.conversation.id ?? 'new'}-${initialQuery ? 'q' : 'idle'}`}
-      user={{ nickname: me.nickname ?? 'GitHub 用户', avatarUrl: me.avatarUrl }}
+      key={JSON.stringify([me?.id, detail?.conversation.id, mode, initialQuery])}
+      authenticated={Boolean(me)}
+      initialMode={mode}
+      user={me ? { id: me.id, nickname: me.nickname ?? 'GitHub 用户', avatarUrl: me.avatarUrl } : null}
       conversations={projectedConversations}
       initialConversationId={detail?.conversation.id ?? null}
       initialTitle={detail?.conversation.title}
       initialMessages={initialMessages}
       initialQuery={initialQuery}
-      initialQuota={{
+      initialQuota={me ? {
         used: me.quota.chat.used,
         limit: me.quota.chat.limit,
         remaining: Math.max(me.quota.chat.limit - me.quota.chat.used, 0),
-      }}
+      } : null}
     />
   );
 }

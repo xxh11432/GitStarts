@@ -15,7 +15,7 @@ export default async function Navbar() {
 
   return (
     <header className="topbar-glass sticky top-0 z-40 h-[60px]">
-      <div className="mx-auto grid h-full max-w-container grid-cols-[1fr_auto_1fr] items-center gap-4 px-4 sm:px-7">
+      <div className="mx-auto grid h-full max-w-container grid-cols-[1fr_auto_1fr] items-center gap-1 px-4 sm:gap-4 sm:px-7">
         <Link
           href="/"
           className="inline-flex w-fit shrink-0 items-center gap-2.5 text-[15px] font-semibold tracking-[-0.03em] text-foreground"

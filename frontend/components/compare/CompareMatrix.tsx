@@ -21,6 +21,7 @@ function cellKey(dimensionKey: string, repoKey: string): string {
 }
 
 export default function CompareMatrix({ result }: { result: CompareResultView }) {
+  const example = result.schemaVersion === 'example';
   const [active, setActive] = useState<CompareCell | null>(null);
   const [drawerLoaded, setDrawerLoaded] = useState(false);
   const [diffOnly, setDiffOnly] = useState(false);
@@ -65,12 +66,12 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
   };
 
   return (
-    <section className="flex flex-col gap-5">
+    <section className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="text-[12.5px] text-ink-3">
           {result.repos.length} 个仓库 · {result.dimensions.length} 个固定维度
           {result.cached ? ' · 命中 7 天结果缓存' : ''}
-          {' · '}点击「证据」打开右侧原文抽屉
+          {' · '}{example ? '点击「证据」查看示例摘要' : '点击「证据」打开右侧原文抽屉'}
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-foreground">
@@ -104,7 +105,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
       <p className="text-[12px] text-ink-3 md:hidden">横向滑动查看全部仓库 →</p>
 
       <div className="surface-card overflow-x-auto">
-        <table className="w-full min-w-[840px] border-collapse text-left">
+        <table className="w-full min-w-[580px] sm:min-w-[840px] border-collapse text-left">
           <caption className="sr-only">
             {result.repos.length} 个仓库在 {result.dimensions.length} 个维度上的逐格证据对比矩阵
           </caption>
@@ -112,7 +113,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
             <tr className="border-b border-hairline-strong bg-secondary/50">
               <th
                 scope="col"
-                className="sticky left-0 top-0 z-30 w-[152px] bg-secondary/90 px-5 py-4 text-[12.5px] font-medium text-ink-3 backdrop-blur-sm"
+                className="sticky left-0 top-0 z-30 w-[100px] bg-secondary/90 px-3 sm:w-[152px] sm:px-5 py-4 text-[12.5px] font-medium text-ink-3 backdrop-blur-sm"
               >
                 评估维度
               </th>
@@ -122,13 +123,13 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                   <th
                     key={repo.fullName}
                     scope="col"
-                    className="sticky top-0 z-20 min-w-[235px] px-5 py-4 align-top"
+                    className="sticky top-0 z-20 min-w-[220px] px-3 sm:min-w-[235px] sm:px-5 py-4 align-top"
                   >
                     <div className="flex items-start justify-between gap-2.5">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <RepoLogo owner={repo.owner} size="sm" />
+                        <RepoLogo owner={repo.owner} size="sm" offline={example} />
                         <div className="min-w-0">
-                          <RepoIdent fullName={repo.fullName} size="md" />
+                          <RepoIdent fullName={repo.fullName} size="md" external={example} />
                           <div className="mt-0.5 font-mono text-[11.5px] font-normal text-ink-3">
                             {[
                               repo.language,
@@ -176,7 +177,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                 >
                   <th
                     scope="row"
-                    className="sticky left-0 z-10 w-[152px] bg-card px-5 py-[18px] align-top"
+                    className="sticky left-0 z-10 w-[100px] bg-card px-3 sm:w-[152px] sm:px-5 py-[18px] align-top"
                   >
                     <div className="text-[13px] font-semibold text-foreground">{dimension.label}</div>
                     <span
@@ -202,7 +203,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                     }
                     const insufficient = cell.value === '信息不足';
                     return (
-                      <td key={repoKey} className="px-5 py-[18px] align-top">
+                      <td key={repoKey} className="px-3 py-[18px] align-top [overflow-wrap:anywhere] sm:px-5">
                         <p
                           className={cn(
                             'whitespace-pre-wrap text-[13.5px] leading-[1.7]',
@@ -213,7 +214,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
                         </p>
                         <div className="mt-3 flex items-center justify-between gap-2 text-[11.5px] text-ink-3">
                           <span className="font-mono tabular-nums">
-                            置信度 {confidenceLabel(cell.confidence)}
+                            {example ? '离线示例' : `置信度 ${confidenceLabel(cell.confidence)}`}
                           </span>
                           {cell.evidence.length > 0 ? (
                             <button
@@ -262,13 +263,13 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
             )}
           </div>
           <span className="text-[12px] text-[var(--verdict-ink-2)]">
-            仅基于已采集 README 与 Manifest 证据
+            {example ? '示例对比 · 未核验仓库原文' : '仅基于已采集 README 与 Manifest 证据'}
           </span>
         </div>
 
         <div className="mt-[18px] grid gap-7 border-t border-[var(--verdict-border)] pt-[18px] md:grid-cols-2">
           <div>
-            <h3 className="mb-2.5 text-[13px] font-medium text-[var(--verdict-ink)]">推荐依据</h3>
+            <h3 className="mb-2.5 text-[13px] font-medium text-[var(--verdict-ink)]">{example ? '示例场景' : '推荐依据'}</h3>
             {result.verdict.reasons.length > 0 ? (
               <ul className="flex flex-col gap-2 text-[13.5px] leading-[1.7] text-[var(--verdict-ink-2)]">
                 {result.verdict.reasons.map((reason) => (
@@ -301,6 +302,7 @@ export default function CompareMatrix({ result }: { result: CompareResultView })
 
       {drawerLoaded ? (
         <EvidenceDrawer
+          example={example}
           cell={active}
           dimensionLabel={active ? dimLabelMap.get(active.dimensionKey) ?? active.dimensionKey : ''}
           onClose={() => setActive(null)}

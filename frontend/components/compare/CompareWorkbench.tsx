@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useEffect, useRef, useState, type FormEvent } from 'react';
+import { startTransition, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -8,7 +8,9 @@ import CompareMatrix from './CompareMatrix';
 import RepoLogo from '@/components/repo-logo';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
-import { readBasket } from '@/lib/compare-basket';
+import { loginHref } from '@/lib/client';
+import { exampleComparison, exampleRepos } from '@/lib/guest-showcase';
+import { compareHref, readBasket } from '@/lib/compare-basket';
 import { COMPARE_STATE_KEY, readState, writeState } from '@/lib/workbench-storage';
 import {
   CompareRequestError,
@@ -45,20 +47,25 @@ function isAbortError(error: unknown): boolean {
 }
 
 export default function CompareWorkbench({
+  authenticated,
   initialRepos,
   initialIdeaId,
   initialRawText = '',
   initialComparison = null,
 }: {
+  authenticated: boolean;
   initialRepos: string[];
   initialIdeaId: number | null;
   initialRawText?: string;
   initialComparison?: ComparisonDetail | null;
 }) {
-  const [repos, setRepos] = useState<string[]>(initialRepos);
+  const [repos, setRepos] = useState<string[]>(!authenticated && !initialRepos.length ? exampleRepos : initialRepos);
+  const demo = useMemo(() => authenticated ? null : exampleComparison(repos), [authenticated, repos]);
+  const [loginPrompt, setLoginPrompt] = useState('');
   const [repoInput, setRepoInput] = useState('');
   const [rawText, setRawText] = useState(initialRawText);
   const [ideaId, setIdeaId] = useState<number | null>(initialIdeaId);
+  const login = loginHref(compareHref(repos, ideaId));
   const [force, setForce] = useState(false);
   const [plan, setPlan] = useState<ComparePlan | null>(null);
   const [cells, setCells] = useState<Record<string, CompareCell>>({});
@@ -77,6 +84,7 @@ export default function CompareWorkbench({
     initialRepos.length > 0 || initialIdeaId != null || initialRawText.trim().length > 0;
 
   useEffect(() => {
+    if (!authenticated) return;
     if (!hasUrlSeed) {
       const cached = readState<CompareCache>(COMPARE_STATE_KEY);
       if (cached) {
@@ -101,7 +109,7 @@ export default function CompareWorkbench({
       }
     }
     setHydrated(true);
-  }, [hasUrlSeed, initialRepos.length, initialComparison]);
+  }, [authenticated, hasUrlSeed, initialRepos.length, initialComparison]);
 
   useEffect(() => {
     if (!hydrated || !dirtyRef.current) {
@@ -122,8 +130,11 @@ export default function CompareWorkbench({
     return () => clearTimeout(timer);
   }, [hydrated, repos, rawText, ideaId, plan, cells, verdict, done, shareUrl]);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const markDirty = () => {
-    dirtyRef.current = true;
+    dirtyRef.current = authenticated;
+    setLoginPrompt('');
   };
 
   const addRepo = (raw: string) => {
@@ -148,6 +159,7 @@ export default function CompareWorkbench({
 
   const removeRepo = (key: string) => {
     markDirty();
+    setError(null);
     setRepos(repos.filter((item) => item !== key));
   };
 
@@ -162,6 +174,11 @@ export default function CompareWorkbench({
   };
 
   const run = async () => {
+    if (!authenticated) {
+      setError(null);
+      setLoginPrompt('登录后可运行实时 AI 对比，并保存至对比记录。');
+      return;
+    }
     if (repos.length < 2 || repos.length > 4) {
       setError('请选择 2–4 个仓库');
       return;
@@ -196,15 +213,23 @@ export default function CompareWorkbench({
           },
           onVerdict: (next) => setVerdict(next),
           onDone: (next) => setDone(next),
-          onError: (event) => setError(event.message),
+          onError: (event) => {
+            if (event.code === 'unauthorized') setLoginPrompt('登录已过期，请重新登录后对比。');
+            else setError(event.message);
+          },
         },
         controller.signal,
+        { redirectOnUnauthorized: false },
       );
     } catch (err) {
       if (isAbortError(err)) {
         return;
       }
-      setError(err instanceof CompareRequestError ? err.message : '网络异常，请稍后重试');
+      if (err instanceof CompareRequestError && err.status === 401) {
+        setLoginPrompt('登录已过期，请重新登录后对比。');
+      } else {
+        setError(err instanceof CompareRequestError ? err.message : '网络异常，请稍后重试');
+      }
     } finally {
       abortRef.current = null;
       setPhase('idle');
@@ -220,16 +245,20 @@ export default function CompareWorkbench({
 
   const stop = () => {
     abortRef.current?.abort();
-    abortRef.current = null;
-    setPhase('idle');
   };
 
   const share = async () => {
+    if (!authenticated) {
+      setError(null);
+      setLoginPrompt('登录并完成实时对比后，即可生成永久只读分享链接。');
+      return;
+    }
     if (!done?.comparisonId || busy) return;
+    setLoginPrompt('');
     setPhase('sharing');
     setError(null);
     try {
-      const token = await shareComparison(done.comparisonId);
+      const token = await shareComparison(done.comparisonId, { redirectOnUnauthorized: false });
       const url = `${window.location.origin}/compare/s/${token}`;
       markDirty();
       setShareUrl(url);
@@ -242,7 +271,11 @@ export default function CompareWorkbench({
         toast('已生成只读分享链接');
       }
     } catch (err) {
-      setError(err instanceof CompareRequestError ? err.message : '分享失败，请稍后重试');
+      if (err instanceof CompareRequestError && err.status === 401) {
+        setLoginPrompt('登录已过期，请重新登录后分享。');
+      } else {
+        setError(err instanceof CompareRequestError ? err.message : '分享失败，请稍后重试');
+      }
     } finally {
       setPhase('idle');
     }
@@ -267,6 +300,15 @@ export default function CompareWorkbench({
 
   return (
     <div className="flex flex-col gap-6">
+      {!authenticated && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-secondary/50 px-4 py-3 text-[13px]">
+          <p className="max-w-3xl leading-relaxed text-muted-foreground">
+            当前未登录，可增删仓库、筛选 8 维矩阵差异、查看示例证据并导出本地 Markdown。
+            登录后可运行实时 AI 对比、保存至对比记录和生成永久分享链接。
+          </p>
+          <a className="rounded-full border border-hairline bg-card px-3 py-1.5 hover:text-gold" href={login}>登录 GitHub</a>
+        </div>
+      )}
       <section className="surface-card flex flex-col gap-3.5 px-5 py-[18px]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="mr-1 text-[12.5px] font-medium text-ink-3">
@@ -275,10 +317,10 @@ export default function CompareWorkbench({
           {repos.map((repo) => (
             <span
               key={repo}
-              className="inline-flex items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-mono text-[12px] text-foreground"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 font-mono text-[12px] text-foreground"
             >
-              <RepoLogo owner={repo} size="xs" />
-              <span translate="no">{repo}</span>
+              <RepoLogo owner={repo} size="xs" offline={!authenticated} />
+              <span translate="no" className="break-all">{repo}</span>
               <button
                 type="button"
                 onClick={() => removeRepo(repo)}
@@ -291,7 +333,7 @@ export default function CompareWorkbench({
             </span>
           ))}
           {repos.length < 4 ? (
-            <div className="inline-flex items-center gap-1.5">
+            <div className="inline-flex max-w-full items-center gap-1.5">
               <input
                 value={repoInput}
                 onChange={(event) => setRepoInput(event.target.value)}
@@ -304,14 +346,14 @@ export default function CompareWorkbench({
                 disabled={busy}
                 placeholder="+ 输入 owner/name 或粘贴 GitHub 链接…"
                 aria-label="添加对比仓库"
-                className="h-[30px] w-[230px] rounded-full border border-hairline bg-background px-3 font-mono text-[12px] text-foreground outline-none placeholder:font-sans placeholder:text-ink-3 focus:border-foreground"
+                className="h-[30px] min-w-0 w-[230px] rounded-full border border-hairline bg-background px-3 font-mono text-[12px] text-foreground outline-none placeholder:font-sans placeholder:text-ink-3 focus:border-foreground"
               />
               {repoInput.trim() ? (
                 <button
                   type="button"
                   onClick={() => addRepo(repoInput)}
                   disabled={busy}
-                  className="inline-flex h-[30px] items-center rounded-full border border-hairline bg-card px-3 text-[12px] font-medium text-foreground hover:bg-secondary"
+                  className="inline-flex h-[30px] shrink-0 items-center rounded-full border border-hairline bg-card px-3 text-[12px] font-medium text-foreground hover:bg-secondary"
                 >
                   添加
                 </button>
@@ -348,26 +390,28 @@ export default function CompareWorkbench({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={force}
-                onChange={(event) => setForce(event.target.checked)}
-                disabled={busy}
-                className="size-3.5 rounded accent-foreground"
-              />
-              忽略 7 天结果缓存，重新生成
-            </label>
+            {authenticated ? (
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={force}
+                  onChange={(event) => setForce(event.target.checked)}
+                  disabled={busy}
+                  className="size-3.5 rounded accent-foreground"
+                />
+                忽略 7 天结果缓存，重新生成
+              </label>
+            ) : <span className="text-[12px] text-ink-3">场景仅用于登录后的实时对比</span>}
 
-            <div className="flex items-center gap-2">
-              {done?.comparisonId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {!authenticated || done?.comparisonId ? (
                 <button
                   type="button"
                   onClick={() => void share()}
                   disabled={busy}
                   className="inline-flex h-[32px] items-center rounded-full border border-hairline bg-card px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:border-hairline-strong hover:bg-secondary disabled:opacity-45"
                 >
-                  {phase === 'sharing' ? '生成中…' : copied ? '已复制分享链接' : '复制只读分享链接'}
+                  {!authenticated ? '生成只读分享链接' : phase === 'sharing' ? '生成中…' : copied ? '已复制分享链接' : '复制只读分享链接'}
                 </button>
               ) : null}
               {shareUrl ? (
@@ -391,7 +435,7 @@ export default function CompareWorkbench({
               ) : (
                 <button
                   type="submit"
-                  disabled={busy || repos.length < 2 || (!ideaId && !rawText.trim())}
+                  disabled={busy || (authenticated && (repos.length < 2 || (!ideaId && !rawText.trim())))}
                   className="btn-obsidian inline-flex h-[32px] items-center rounded-full px-4 text-[13px] font-medium disabled:opacity-45"
                 >
                   开始对比 →
@@ -399,6 +443,12 @@ export default function CompareWorkbench({
               )}
             </div>
           </div>
+          {loginPrompt && (
+            <p role="status" className="rounded-lg bg-secondary px-3 py-2 text-[13px]">
+              {loginPrompt}{' '}
+              <a className="font-medium text-gold underline" href={login}>登录 GitHub</a>
+            </p>
+          )}
         </form>
       </section>
 
@@ -424,6 +474,20 @@ export default function CompareWorkbench({
           />
         </div>
       ) : null}
+
+      {demo && (
+        <section className="flex min-w-0 flex-col gap-3">
+          <div className="text-[13px] font-medium text-gold">
+            示例对比数据 · 登录后可对任意仓库生成实时 AI 证据对比
+            {demo.repos.map((item) => item.fullName).join(',').toLowerCase() !== repos.join(',').toLowerCase() && (
+              <p className="mt-1 font-normal text-muted-foreground">
+                仅展示有离线示例的仓库。可用示例不足两个时，下方展示默认三仓示例，保留上方选择。
+              </p>
+            )}
+          </div>
+          <CompareMatrix result={demo} />
+        </section>
+      )}
 
       {initialComparison && !plan && phase === 'idle' ? (
         <section className="flex flex-col gap-3">

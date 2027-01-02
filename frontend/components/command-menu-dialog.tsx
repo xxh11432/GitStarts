@@ -30,9 +30,8 @@ const QUICK_LINKS = [
   { href: '/', label: '首页', hint: '总览与快捷入口', icon: Home },
   { href: '/repos', label: '仓库库', hint: '筛选与浏览全部仓库', icon: Search },
   { href: '/rank', label: '排行榜', hint: '可学榜 / Skill / 周热榜', icon: Trophy },
-  { href: '/match', label: '语义匹配', hint: '自然语言找候选', icon: Sparkles },
+  { href: '/chat', label: 'AI 对话', hint: '多轮问答与语义匹配', icon: MessageSquare },
   { href: '/compare', label: '深度对比', hint: '8 维逐格证据对比', icon: Scale },
-  { href: '/chat', label: 'AI 对话', hint: '多轮检索问答', icon: MessageSquare },
   { href: '/me', label: '个人中心', hint: '配额、收藏与偏好', icon: User },
   { href: '/me/favorites', label: '我的收藏', hint: '收藏仓库与备注', icon: Bookmark },
 ];
@@ -91,11 +90,11 @@ export default function CommandMenuDialog({
                   </CommandItem>
                   <CommandItem
                     value={`match-${trimmed}`}
-                    onSelect={() => go(`/match?q=${encodeURIComponent(trimmed)}`)}
+                    onSelect={() => go(`/chat?mode=match&q=${encodeURIComponent(trimmed)}`)}
                     className="rounded-lg px-2.5 py-2 text-[13px]"
                   >
                     <Sparkles className="size-4 text-muted-foreground" aria-hidden />
-                    <span>用语义匹配检索 “{trimmed}”</span>
+                    <span>在 AI 对话中匹配 “{trimmed}”</span>
                   </CommandItem>
                 </CommandGroup>
                 <CommandSeparator className="my-1" />

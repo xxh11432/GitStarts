@@ -15,10 +15,12 @@ function confidenceLabel(value: number): string {
 }
 
 export default function EvidenceDrawer({
+  example = false,
   cell,
   dimensionLabel,
   onClose,
 }: {
+  example?: boolean;
   cell: CompareCell | null;
   dimensionLabel: string;
   onClose: () => void;
@@ -27,25 +29,25 @@ export default function EvidenceDrawer({
     <Sheet open={Boolean(cell)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="right"
-        className="w-full overflow-y-auto border-l border-hairline bg-card sm:max-w-[480px]"
+        className="w-full overflow-y-auto [overflow-wrap:anywhere] border-l border-hairline bg-card sm:max-w-[480px]"
       >
         {cell ? (
           <>
             <SheetHeader className="border-b border-hairline pb-4 text-left">
               <p className="text-[12px] text-ink-3">对比维度 · {dimensionLabel}</p>
               <SheetTitle className="mt-1 flex items-center gap-2.5 break-all font-mono text-[15px] font-medium">
-                <RepoLogo owner={cell.repoKey} size="sm" />
+                <RepoLogo owner={cell.repoKey} size="sm" offline={example} />
                 <span>{cell.repoKey}</span>
               </SheetTitle>
               <SheetDescription className="text-[12px] text-ink-3">
-                置信度 {confidenceLabel(cell.confidence)} · {cell.evidence.length} 条引用片段
+                {example ? '离线示例数据 · 非实时 README 引用' : `置信度 ${confidenceLabel(cell.confidence)} · ${cell.evidence.length} 条引用片段`}
               </SheetDescription>
             </SheetHeader>
 
             <div className="mt-5 flex flex-col gap-3.5">
               <div className="rounded-lg bg-secondary px-4 py-3 text-[13.5px] leading-relaxed text-foreground">
                 <div className="mb-1 text-[12px] text-ink-3">
-                  单元格结论 · 置信度 {confidenceLabel(cell.confidence)}
+                  {example ? '示例结论' : `单元格结论 · 置信度 ${confidenceLabel(cell.confidence)}`}
                 </div>
                 <p className="whitespace-pre-wrap">{cell.value}</p>
               </div>
@@ -60,7 +62,7 @@ export default function EvidenceDrawer({
                       证据 {index + 1} · § {item.section}
                     </span>
                     <span className="chip-matte font-mono text-[11px]">
-                      {item.chunkType === 'manifest' ? 'manifest' : 'README'}
+                      {example ? '演示' : item.chunkType === 'manifest' ? 'manifest' : 'README'}
                     </span>
                   </div>
                   <p className="whitespace-pre-wrap text-[13px] leading-[1.7] text-muted-foreground">

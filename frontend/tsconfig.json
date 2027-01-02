@@ -22,6 +22,8 @@
       }
     ],
     "paths": {
+      "@match": ["./lib/match"],
+      "@match/*": ["./components/match/*"],
       "@/*": [
         "./*"
       ]

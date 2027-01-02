@@ -8,7 +8,7 @@ import CompareDock from '@/components/compare/CompareDock';
 const FOOTER_LINKS = [
   { href: '/repos', label: '仓库库' },
   { href: '/rank', label: '排行榜' },
-  { href: '/match', label: '语义匹配' },
+  { href: '/chat', label: 'AI 对话' },
   { href: '/compare', label: '深度对比' },
   { href: '/me', label: '个人中心' },
 ];

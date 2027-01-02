@@ -254,8 +254,8 @@ export default async function RankPage({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-5 text-[12.5px] text-ink-3">
         <p>榜单依据公开 GitHub 数据生成。开始实战前，请查看仓库的运行说明、许可和维护情况。</p>
-        <Link href="/match" className="font-medium text-muted-foreground transition-colors hover:text-gold">
-          用自然语言匹配 →
+        <Link href="/chat?mode=match" className="font-medium text-muted-foreground transition-colors hover:text-gold">
+          去 AI 对话匹配 →
         </Link>
       </div>
     </div>

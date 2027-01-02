@@ -37,7 +37,7 @@ export default async function LoginPage({ searchParams }: PageProps) {
             登录 GitStars
           </h1>
           <p className="mt-2.5 text-[14px] leading-relaxed text-muted-foreground">
-            浏览仓库与排行榜无需登录。AI 对话、语义匹配与深度对比需要登录后使用，每日提供固定额度。
+            未登录时可浏览仓库、榜单并体验示例。登录后即可使用实时 AI 对话与深度对比，每日提供固定额度。
           </p>
         </div>
 

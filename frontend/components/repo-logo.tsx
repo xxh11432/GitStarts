@@ -16,11 +16,13 @@ export default function RepoLogo({
   owner,
   size = 'md',
   eager = false,
+  offline = false,
   className,
 }: {
   owner: string;
   size?: keyof typeof SIZES;
   eager?: boolean;
+  offline?: boolean;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
@@ -38,7 +40,7 @@ export default function RepoLogo({
         className,
       )}
     >
-      {failed || !cleanOwner ? (
+      {offline || failed || !cleanOwner ? (
         <span>{initial}</span>
       ) : (
         <img
